@@ -2898,10 +2898,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         )
         panel.isOpaque = false
         panel.backgroundColor = .clear
-        // Disable AppKit rectangular window shadow so no faint box appears around the rounded glass card
+        // Disable AppKit rectangular window shadow and panel deactivate/show animations
         panel.hasShadow = false
+        panel.hidesOnDeactivate = false
+        panel.animationBehavior = .none
         panel.delegate = self
-        panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
         panel.onOriginChanged = { [weak self] origin in
             self?.viewModel.saveWindowOrigin(origin)
         }
@@ -2983,6 +2984,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func applyWindowConfig() {
         let desktopLevel = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
         panel.level = viewModel.alwaysOnTop ? .floating : desktopLevel
+        // Keep desktop-layer widget mapped behind full-screen Spaces so switching back to Desktop never flashes.
+        // Omit .fullScreenAuxiliary in floating mode so it does not cover full-screen apps/video.
+        if viewModel.alwaysOnTop {
+            panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+        } else {
+            panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        }
         panel.isPositionLocked = viewModel.positionLocked
         panel.isMovable = !viewModel.positionLocked
         panel.isMovableByWindowBackground = !viewModel.positionLocked
