@@ -2,7 +2,7 @@
 
 [![macOS](https://img.shields.io/badge/macOS-14%2B-000000?logo=apple&logoColor=white)](https://www.apple.com/macos/)
 [![Swift](https://img.shields.io/badge/Swift-5-F05138?logo=swift&logoColor=white)](https://www.swift.org/)
-[![Version](https://img.shields.io/badge/version-1.2.3-brightgreen.svg)](https://github.com/Chemwzd/ram-widget)
+[![Version](https://img.shields.io/badge/version-1.2.4-brightgreen.svg)](https://github.com/Chemwzd/ram-widget)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 Lightweight native macOS Liquid Glass desktop widget for live **CPU & GPU utilization** (with expandable per-core details), **core temperatures**, **Activity Monitor–accurate RAM breakdown**, and **per-app memory ranking** — built with Swift, SwiftUI, and AppKit, with zero external dependencies and zero disk scanning.

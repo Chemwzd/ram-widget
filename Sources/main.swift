@@ -2891,14 +2891,99 @@ final class DesktopWidgetWindow: NSPanel {
     }
 }
 
+enum DesktopSpaceAnchor {
+    private typealias CGSConnectionID = UInt32
+    private typealias SLSMainConnectionIDFn = @convention(c) () -> CGSConnectionID
+    private typealias SLSCopyManagedDisplaySpacesFn = @convention(c) (CGSConnectionID) -> Unmanaged<CFArray>?
+    private typealias SLSCopySpacesForWindowsFn = @convention(c) (CGSConnectionID, UInt32, CFArray) -> Unmanaged<CFArray>?
+    private typealias SLSMoveWindowsToManagedSpaceFn = @convention(c) (CGSConnectionID, CFArray, UInt64) -> Void
+
+    private static let handle: UnsafeMutableRawPointer? = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY)
+
+    private static func symbol<T>(_ name: String, as type: T.Type) -> T? {
+        guard let handle = handle, let ptr = dlsym(handle, name) else { return nil }
+        return unsafeBitCast(ptr, to: type)
+    }
+
+    private static func displayUUID(for screen: NSScreen?) -> String? {
+        guard let screen = screen,
+              let displayID = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID,
+              let uuid = CGDisplayCreateUUIDFromDisplayID(displayID)?.takeRetainedValue() else {
+            return nil
+        }
+        return CFUUIDCreateString(nil, uuid) as String?
+    }
+
+    static func anchorWindowToDesktopSpace(windowNumber: Int, screen: NSScreen?) {
+        guard windowNumber > 0,
+              let mainConn = symbol("SLSMainConnectionID", as: SLSMainConnectionIDFn.self),
+              let copyManaged = symbol("SLSCopyManagedDisplaySpaces", as: SLSCopyManagedDisplaySpacesFn.self),
+              let copyWinSpaces = symbol("SLSCopySpacesForWindows", as: SLSCopySpacesForWindowsFn.self),
+              let moveWindows = symbol("SLSMoveWindowsToManagedSpace", as: SLSMoveWindowsToManagedSpaceFn.self) else {
+            return
+        }
+
+        let cid = mainConn()
+        guard let displaySpaces = copyManaged(cid)?.takeRetainedValue() as? [[String: Any]],
+              !displaySpaces.isEmpty else {
+            return
+        }
+
+        let targetUUID = displayUUID(for: screen)
+        let displayEntry = displaySpaces.first {
+            guard let targetUUID = targetUUID else { return false }
+            return ($0["Display Identifier"] as? String) == targetUUID
+        } ?? displaySpaces.first
+
+        guard let entry = displayEntry,
+              let spaces = entry["Spaces"] as? [[String: Any]] else {
+            return
+        }
+
+        let desktopSpaceIDs: [UInt64] = spaces.compactMap { dict in
+            let type = (dict["type"] as? NSNumber)?.intValue ?? -1
+            guard type == 0, let id = (dict["id64"] as? NSNumber)?.uint64Value else { return nil }
+            return id
+        }
+        guard let firstDesktopID = desktopSpaceIDs.first else { return }
+
+        let targetDesktopID: UInt64
+        if let current = entry["Current Space"] as? [String: Any],
+           ((current["type"] as? NSNumber)?.intValue ?? -1) == 0,
+           let curID = (current["id64"] as? NSNumber)?.uint64Value {
+            targetDesktopID = curID
+        } else {
+            targetDesktopID = firstDesktopID
+        }
+
+        let winList = [NSNumber(value: windowNumber)] as CFArray
+        let assigned = (copyWinSpaces(cid, 0x7, winList)?.takeRetainedValue() as? [NSNumber])?.map(\.uint64Value) ?? []
+        if assigned == [targetDesktopID] {
+            return
+        }
+        if assigned.count == 1, let single = assigned.first, desktopSpaceIDs.contains(single) {
+            return
+        }
+
+        moveWindows(cid, winList, targetDesktopID)
+    }
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var panel: DesktopWidgetWindow!
     private var containerView: DraggableContainerView!
     private var glassBackdropView: NSView!
     private var hostingView: DraggableHostingView<RAMWidgetView>!
+    private var spaceObserver: NSObjectProtocol?
     private let viewModel = RAMMonitorViewModel()
     private let widgetWidth: CGFloat = RAMWidgetView.widgetWidth
     private let cornerRadius: CGFloat = RAMWidgetView.cornerRadius
+
+    deinit {
+        if let observer = spaceObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+        }
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
@@ -2967,6 +3052,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         applyAppearanceConfig()
         resizeKeepingTopRightAnchor(animated: false)
         panel.orderFrontRegardless()
+        applyWindowConfig()
+        anchorToDesktopSpaceIfNeeded()
+
+        spaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.activeSpaceDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.anchorToDesktopSpaceIfNeeded()
+        }
 
         viewModel.onWindowConfigChanged = { [weak self] in
             self?.applyWindowConfig()
@@ -2999,22 +3094,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return image
     }
 
+    private func anchorToDesktopSpaceIfNeeded() {
+        guard !viewModel.alwaysOnTop, !viewModel.joinAllDesktopSpaces else { return }
+        DesktopSpaceAnchor.anchorWindowToDesktopSpace(windowNumber: panel.windowNumber, screen: panel.screen)
+    }
+
     private func applyWindowConfig() {
         let desktopLevel = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
+        // Always set isFloatingPanel BEFORE level — setting isFloatingPanel = false resets level to 0!
         if viewModel.alwaysOnTop {
-            panel.level = .floating
             panel.isFloatingPanel = true
+            panel.level = .floating
             panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
         } else if viewModel.joinAllDesktopSpaces {
-            panel.level = desktopLevel
             panel.isFloatingPanel = false
+            panel.level = desktopLevel
             panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
         } else {
-            // Default: anchor strictly to the current Desktop Space (matching native macOS Desktop Widgets).
+            // Default: anchor strictly to the Desktop Space (matching native macOS Desktop Widgets).
             // WindowServer bakes single-space windows into the Space's sliding layer, eliminating the
             // detach/re-appear flash when swiping back from full-screen apps.
-            panel.level = desktopLevel
             panel.isFloatingPanel = false
+            panel.level = desktopLevel
             panel.collectionBehavior = [.stationary, .ignoresCycle]
         }
         panel.isPositionLocked = viewModel.positionLocked
@@ -3022,6 +3123,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         panel.isMovableByWindowBackground = !viewModel.positionLocked
         if viewModel.alwaysOnTop {
             panel.orderFrontRegardless()
+        } else if !viewModel.joinAllDesktopSpaces && panel.isVisible {
+            anchorToDesktopSpaceIfNeeded()
         }
     }
 

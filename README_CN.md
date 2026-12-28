@@ -2,7 +2,7 @@
 
 [![macOS](https://img.shields.io/badge/macOS-14%2B-000000?logo=apple&logoColor=white)](https://www.apple.com/macos/)
 [![Swift](https://img.shields.io/badge/Swift-5-F05138?logo=swift&logoColor=white)](https://www.swift.org/)
-[![Version](https://img.shields.io/badge/version-1.2.3-brightgreen.svg)](https://github.com/Chemwzd/ram-widget)
+[![Version](https://img.shields.io/badge/version-1.2.4-brightgreen.svg)](https://github.com/Chemwzd/ram-widget)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 轻量级原生 macOS 液态玻璃桌面监控小组件，实时显示 **CPU / GPU 使用率**（支持展开每颗核心负载）、**核心温度传感**、与「活动监视器」口径一致的 **RAM 分项明细** 与 **按应用聚合的占用排行**。基于 Swift / SwiftUI / AppKit 构建，零第三方依赖，零扫盘。
