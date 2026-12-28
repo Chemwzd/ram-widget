@@ -2,7 +2,7 @@
 
 [![macOS](https://img.shields.io/badge/macOS-14%2B-000000?logo=apple&logoColor=white)](https://www.apple.com/macos/)
 [![Swift](https://img.shields.io/badge/Swift-5-F05138?logo=swift&logoColor=white)](https://www.swift.org/)
-[![Version](https://img.shields.io/badge/version-1.2.0-brightgreen.svg)](https://github.com/Chemwzd/ram-widget)
+[![Version](https://img.shields.io/badge/version-1.2.1-brightgreen.svg)](https://github.com/Chemwzd/ram-widget)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 Lightweight native macOS Liquid Glass desktop widget for live **CPU & GPU utilization** (with expandable per-core details), **core temperatures**, **Activity Monitor–accurate RAM breakdown**, and **per-app memory ranking** — built with Swift, SwiftUI, and AppKit, with zero external dependencies and zero disk scanning.
@@ -25,9 +25,9 @@ Lightweight native macOS Liquid Glass desktop widget for live **CPU & GPU utiliz
 - **Activity Monitor–accurate RAM breakdown**: Displays total, used, and percentage usage, a memory pressure badge (`正常` / `警告` / `危急`), a stacked bar chart, and six metrics: App, Wired, Compressed, Cached, Free, and Swap.
 - **Per-app & per-process memory ranking**: Shows the top 5 / 8 / 12 memory consumers using actual `ri_phys_footprint`. In app-grouped mode (default), helper processes (e.g., browser or Electron helpers) are aggregated under their outermost `.app` bundle with an `×N` badge and app icon.
 - **Apple Liquid Glass design & adjustable transparency**:
-  - Uses native **`NSGlassEffectView`** (`.clear` / `.regular`) on macOS 26+ and a rounded **`maskImage`-clipped `NSVisualEffectView`** on macOS 14–15.
+  - Uses native **`NSGlassEffectView`** (`.clear`) on macOS 26+ and a rounded **`maskImage`-clipped `NSVisualEffectView`** on macOS 14–15, adapting cleanly to both Light and Dark Mode.
   - Zero faint rectangular backing shadow (`hasShadow = false`) — clean floating rounded glass card over any wallpaper.
-  - Adjust transparency from `5%` to `85%` (default `22%`) via 5 menu presets or the inline live slider (`◐` button).
+  - Smooth monotonic transparency from **`0%` (opaque) to `100%` (fully transparent)** (default `65%`) via 5 menu presets or the inline live slider (`◐` button).
 - **One-click in-app update**: Click the `↻` button in the top bar (or menu → *Update to latest*) to check the latest `main` commit on GitHub, download the source tarball on demand, build & ad-hoc sign in a temporary directory, atomically swap the app bundle with rollback protection, and restart cleanly.
 - **Smooth drag & lightweight footprint**: Drag anywhere on the card (automatically yielding to the opacity slider when adjusting), stays on the desktop layer across all Spaces with no Dock icon (`LSUIElement`), zero disk scanning, and zero background network access.
 
@@ -59,7 +59,7 @@ Right-click anywhere on the widget card or click the top-right `⋯` button (cli
 | --- | --- | --- |
 | CPU per-core details | Click CPU card / Menu toggle | Collapsed |
 | Temperature sensors | Show / Hide | Shown |
-| Glass transparency | Presets (`10%`, `22%`, `38%`, `55%`, `75%`) & live slider (`5%–85%`) | `22%` |
+| Glass transparency | Presets (`0%`, `30%`, `65%`, `85%`, `100%`) & live slider (`0%` opaque → `100%` transparent) | `65%` |
 | Grouping mode | Group by app / Per process | Group by app |
 | Top items | 5 / 8 / 12 | 8 |
 | Refresh interval | 2s / 3s / 5s / 10s | 3s |
@@ -98,7 +98,7 @@ Note: Without root privileges, `proc_pid_rusage` only reports memory footprints 
 
 ## Privacy & Permissions
 
-- **On-demand network only**: RAMWidget makes zero background network requests and collects no telemetry. Network access occurs **only** when you click the `↻` Update button (querying `api.github.com` and downloading the source tarball from `codeload.github.com`).
+- **On-demand network only**: RAMWidget makes zero background network requests and collects no telemetry. Network access occurs **only** when you click the `↻` Update button (querying GitHub's Git Smart HTTP `info/refs` endpoint to avoid REST API rate limits, with `api.github.com` fallback, and downloading the source tarball from `codeload.github.com`).
 - **No disk scanning**: Never traverses user directories or writes cache files.
 - **Local preferences only**: Stores layout, display, and opacity settings in `UserDefaults`; writes a `LaunchAgent` plist at `~/Library/LaunchAgents/io.github.chemwzd.ram-widget.plist` only when launch-at-login is toggled on.
 - **Ad-hoc signed**: Built and signed locally (`codesign --sign -`). No special TCC permissions required.

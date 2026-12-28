@@ -1273,36 +1273,77 @@ final class AppUpdater {
         }
     }
 
+    private static func parseRefSHA(from pktLineData: Data, ref: String) -> String? {
+        guard let text = String(data: pktLineData, encoding: .utf8) else { return nil }
+        let suffix = " \(ref)"
+        for rawLine in text.split(whereSeparator: { $0 == "\n" || $0 == "\r" }) {
+            let line = String(rawLine)
+            guard let range = line.range(of: suffix) else { continue }
+            let afterRef = line[range.upperBound...]
+            if !afterRef.isEmpty && !afterRef.hasPrefix("\0") && !afterRef.hasPrefix(" ") {
+                continue
+            }
+            let prefix = String(line[..<range.lowerBound])
+            guard prefix.count >= 40 else { continue }
+            let sha = String(prefix.suffix(40)).lowercased()
+            if isValidSHA(sha) {
+                return sha
+            }
+        }
+        return nil
+    }
+
+    private static func fetchLatestCommitSHA() -> (sha: String?, error: String?) {
+        // Primary: Git Smart HTTP info/refs (not subject to api.github.com 60/hr IP rate limit)
+        if let refsURL = URL(string: "https://github.com/\(repoOwner)/\(repoName).git/info/refs?service=git-upload-pack") {
+            let refsRes = fetchDataSync(
+                from: refsURL,
+                timeout: 15,
+                headers: ["User-Agent": "git/2.40"]
+            )
+            if refsRes.status == 200,
+               let data = refsRes.data,
+               let sha = parseRefSHA(from: data, ref: "refs/heads/\(branch)") {
+                return (sha, nil)
+            }
+        }
+
+        // Fallback: GitHub REST API
+        guard let apiURL = URL(string: "https://api.github.com/repos/\(repoOwner)/\(repoName)/commits/\(branch)") else {
+            return (nil, "更新地址无效")
+        }
+        let metaRes = fetchDataSync(
+            from: apiURL,
+            timeout: 15,
+            headers: [
+                "Accept": "application/vnd.github+json",
+                "User-Agent": "RAMWidget/\(currentVersion)",
+            ]
+        )
+        if let err = metaRes.error {
+            return (nil, "检查更新失败：\(err)")
+        }
+        if metaRes.status == 403 {
+            return (nil, "GitHub 接口限流 (HTTP 403)，请稍后重试")
+        }
+        guard metaRes.status == 200, let metaData = metaRes.data,
+              let decoded = try? JSONDecoder().decode(GitHubCommitResponse.self, from: metaData),
+              isValidSHA(decoded.sha) else {
+            return (nil, "获取最新版本失败 (HTTP \(metaRes.status))")
+        }
+        return (decoded.sha.lowercased(), nil)
+    }
+
     func checkAndUpdate(force: Bool, onState: @escaping (UpdateState) -> Void) {
         queue.async { [weak self] in
             guard let self = self else { return }
             self.emit(.checking, to: onState)
 
-            guard let apiURL = URL(string: "https://api.github.com/repos/\(Self.repoOwner)/\(Self.repoName)/commits/\(Self.branch)") else {
-                self.emit(.failed("更新地址无效"), to: onState)
+            let latestRes = Self.fetchLatestCommitSHA()
+            guard let latestSHA = latestRes.sha else {
+                self.emit(.failed(latestRes.error ?? "获取最新版本失败"), to: onState)
                 return
             }
-
-            let metaRes = Self.fetchDataSync(
-                from: apiURL,
-                timeout: 15,
-                headers: [
-                    "Accept": "application/vnd.github+json",
-                    "User-Agent": "RAMWidget/\(Self.currentVersion)",
-                ]
-            )
-            if let err = metaRes.error {
-                self.emit(.failed("检查更新失败：\(err)"), to: onState)
-                return
-            }
-            guard metaRes.status == 200, let metaData = metaRes.data,
-                  let decoded = try? JSONDecoder().decode(GitHubCommitResponse.self, from: metaData),
-                  Self.isValidSHA(decoded.sha) else {
-                self.emit(.failed("获取最新版本失败 (HTTP \(metaRes.status))"), to: onState)
-                return
-            }
-
-            let latestSHA = decoded.sha.lowercased()
             let shortSHA = String(latestSHA.prefix(7))
             let currentSHA = Self.currentCommit.lowercased()
 
@@ -1481,18 +1522,18 @@ final class RAMMonitorViewModel: ObservableObject {
         static let positionLocked = "positionLocked"
         static let cpuExpanded = "cpuExpanded"
         static let showTemperatures = "showTemperatures"
-        static let glassOpacity = "glassOpacity"
+        static let glassTransparency = "glassTransparency"
         static let windowX = "windowX"
         static let windowY = "windowY"
     }
 
-    static let glassOpacityRange: ClosedRange<Double> = 0.05...0.85
+    static let glassTransparencyRange: ClosedRange<Double> = 0.0...1.0
     static let glassPresets: [(label: String, value: Double)] = [
-        ("极透 10%", 0.10),
-        ("清透 22%", 0.22),
-        ("通透 38%", 0.38),
-        ("半透 55%", 0.55),
-        ("磨砂 75%", 0.75),
+        ("不透明 0%", 0.00),
+        ("磨砂 30%", 0.30),
+        ("清透 65%", 0.65),
+        ("极透 85%", 0.85),
+        ("全透明 100%", 1.00),
     ]
 
     @Published var snapshot: RAMSnapshot = .empty
@@ -1547,15 +1588,15 @@ final class RAMMonitorViewModel: ObservableObject {
             refreshNow()
         }
     }
-    @Published var glassOpacity: Double {
+    @Published var glassTransparency: Double {
         didSet {
-            let clamped = min(Self.glassOpacityRange.upperBound, max(Self.glassOpacityRange.lowerBound, glassOpacity))
-            if clamped != glassOpacity {
-                glassOpacity = clamped
+            let clamped = min(Self.glassTransparencyRange.upperBound, max(Self.glassTransparencyRange.lowerBound, glassTransparency))
+            if clamped != glassTransparency {
+                glassTransparency = clamped
                 return
             }
             guard !isPreview else { return }
-            defaults.set(glassOpacity, forKey: PrefKey.glassOpacity)
+            defaults.set(glassTransparency, forKey: PrefKey.glassTransparency)
             onAppearanceConfigChanged?()
         }
     }
@@ -1595,7 +1636,7 @@ final class RAMMonitorViewModel: ObservableObject {
         previewSnapshot: RAMSnapshot? = nil,
         previewIcons: [String: NSImage] = [:],
         previewCPUExpanded: Bool = false,
-        previewGlassOpacity: Double = 0.22
+        previewGlassTransparency: Double = 0.65
     ) {
         if let previewSnapshot = previewSnapshot {
             self.isPreview = true
@@ -1607,7 +1648,7 @@ final class RAMMonitorViewModel: ObservableObject {
             self.positionLocked = false
             self.cpuExpanded = previewCPUExpanded
             self.showTemperatures = !previewSnapshot.temperatures.isEmpty
-            self.glassOpacity = previewGlassOpacity
+            self.glassTransparency = previewGlassTransparency
             self.showGlassSlider = false
             self.launchAtLogin = true
             self.snapshot = previewSnapshot
@@ -1640,11 +1681,11 @@ final class RAMMonitorViewModel: ObservableObject {
             self.showTemperatures = true
         }
 
-        if defaults.object(forKey: PrefKey.glassOpacity) != nil {
-            let savedOpacity = defaults.double(forKey: PrefKey.glassOpacity)
-            self.glassOpacity = min(Self.glassOpacityRange.upperBound, max(Self.glassOpacityRange.lowerBound, savedOpacity))
+        if defaults.object(forKey: PrefKey.glassTransparency) != nil {
+            let savedTransparency = defaults.double(forKey: PrefKey.glassTransparency)
+            self.glassTransparency = min(Self.glassTransparencyRange.upperBound, max(Self.glassTransparencyRange.lowerBound, savedTransparency))
         } else {
-            self.glassOpacity = 0.22
+            self.glassTransparency = 0.65
         }
 
         refreshNow()
@@ -1794,11 +1835,34 @@ final class RAMMonitorViewModel: ObservableObject {
 
 struct RAMWidgetView: View {
     @ObservedObject var viewModel: RAMMonitorViewModel
+    @Environment(\.colorScheme) private var colorScheme
 
     static let widgetWidth: CGFloat = 324
     static let cornerRadius: CGFloat = 22
 
     private var snap: RAMSnapshot { viewModel.snapshot }
+    private var transparency: Double {
+        min(1.0, max(0.0, viewModel.glassTransparency))
+    }
+    private var density: Double {
+        1.0 - transparency
+    }
+    private var veilOpacity: Double {
+        // Strictly monotonic: 0.96 (opaque at 0%) -> 0.53 (30%) -> 0.17 (65%) -> 0.04 (85%) -> 0.00 (100%)
+        0.96 * pow(density, 1.65)
+    }
+    private var sheenOpacity: Double {
+        let base = colorScheme == .dark ? 0.14 : 0.42
+        let curve = sin(transparency * .pi) * 0.85 + density * 0.15
+        return max(0.0, base * curve)
+    }
+    private var rimStrength: Double {
+        // Crisp Liquid Glass refraction rim across 0%-90%, dissolving gently to 0 at 100%
+        max(0.0, 1.0 - pow(transparency, 4.0))
+    }
+    private var subCardScale: Double {
+        max(0.18, 1.0 - transparency * 0.72)
+    }
     private var usedPct: Double {
         guard snap.totalBytes > 0 else { return 0 }
         return min(1.0, Double(snap.usedBytes) / Double(snap.totalBytes))
@@ -1842,35 +1906,65 @@ struct RAMWidgetView: View {
         }
         .padding(13)
         .frame(width: Self.widgetWidth, alignment: .topLeading)
-        .background(
-            RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
-                .fill(Color.black.opacity(viewModel.glassOpacity * 0.28))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
-                .stroke(
-                    LinearGradient(
-                        colors: [
-                            Color.white.opacity(0.42),
-                            Color.white.opacity(0.14),
-                            Color.white.opacity(0.05),
-                            Color.white.opacity(0.24),
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    lineWidth: 0.9
-                )
-                .allowsHitTesting(false)
-        )
+        .background(cardGlassSurface)
+        .overlay(cardGlassRim)
         .contextMenu {
             widgetMenuContent
         }
     }
 
+    private var cardGlassSurface: some View {
+        ZStack {
+            if colorScheme == .dark {
+                RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
+                    .fill(Color(red: 0.11, green: 0.12, blue: 0.15).opacity(veilOpacity))
+            } else {
+                RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
+                    .fill(Color(nsColor: .windowBackgroundColor).opacity(veilOpacity))
+                RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
+                    .fill(Color.white.opacity(veilOpacity * 0.45))
+            }
+
+            RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [
+                            Color.white.opacity(sheenOpacity),
+                            Color.white.opacity(sheenOpacity * 0.18),
+                            Color.clear,
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+        }
+    }
+
+    private var cardGlassRim: some View {
+        let colors: [Color] = colorScheme == .dark
+            ? [
+                Color.white.opacity(0.42 * rimStrength),
+                Color.white.opacity(0.14 * rimStrength),
+                Color.white.opacity(0.05 * rimStrength),
+                Color.white.opacity(0.24 * rimStrength),
+            ]
+            : [
+                Color.white.opacity(0.75 * rimStrength),
+                Color.white.opacity(0.25 * rimStrength),
+                Color.black.opacity(0.06 * rimStrength),
+                Color.white.opacity(0.45 * rimStrength),
+            ]
+        return RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
+            .stroke(
+                LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing),
+                lineWidth: 1.0
+            )
+            .allowsHitTesting(false)
+    }
+
     private var glassDivider: some View {
         Rectangle()
-            .fill(Color.white.opacity(0.12))
+            .fill(Color.primary.opacity(0.11))
             .frame(height: 0.6)
     }
 
@@ -1917,7 +2011,7 @@ struct RAMWidgetView: View {
                 } label: {
                     Image(systemName: "circle.lefthalf.filled")
                         .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(viewModel.showGlassSlider ? Color.white : Color.secondary)
+                        .foregroundStyle(viewModel.showGlassSlider ? Color.primary : Color.secondary)
                         .frame(width: 20, height: 18)
                 }
                 .buttonStyle(.plain)
@@ -1976,7 +2070,7 @@ struct RAMWidgetView: View {
                 .buttonStyle(.plain)
                 .padding(.horizontal, 5.5)
                 .padding(.vertical, 1.5)
-                .background(Capsule().fill(Color.white.opacity(0.14)))
+                .background(Capsule().fill(Color.primary.opacity(0.10)))
                 Button {
                     viewModel.dismissUpdateBanner()
                 } label: {
@@ -2009,14 +2103,7 @@ struct RAMWidgetView: View {
         }
         .padding(.horizontal, 9)
         .padding(.vertical, 5)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color.white.opacity(0.08))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .stroke(Color.white.opacity(0.14), lineWidth: 0.5)
-                )
-        )
+        .background(innerRoundedBackground(cornerRadius: 10, highlighted: false))
     }
 
     private var glassSliderBarView: some View {
@@ -2025,12 +2112,13 @@ struct RAMWidgetView: View {
                 .font(.system(size: 10, weight: .medium))
                 .foregroundStyle(.secondary)
 
-            Slider(value: $viewModel.glassOpacity, in: RAMMonitorViewModel.glassOpacityRange)
+            Slider(value: $viewModel.glassTransparency, in: RAMMonitorViewModel.glassTransparencyRange)
                 .controlSize(.mini)
+                .help("0% 不透明 → 100% 全透明")
 
-            Text("\(Int((viewModel.glassOpacity * 100).rounded()))%")
+            Text("\(Int((viewModel.glassTransparency * 100).rounded()))%")
                 .font(.system(size: 10, weight: .semibold).monospacedDigit())
-                .frame(width: 30, alignment: .trailing)
+                .frame(width: 34, alignment: .trailing)
 
             Button("完成") {
                 withAnimation(.easeInOut(duration: 0.18)) {
@@ -2041,18 +2129,12 @@ struct RAMWidgetView: View {
             .buttonStyle(.plain)
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
-            .background(Capsule().fill(Color.white.opacity(0.14)))
+            .background(Capsule().fill(Color.primary.opacity(0.11)))
         }
         .padding(.horizontal, 9)
         .padding(.vertical, 5)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color.white.opacity(0.08))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .stroke(Color.white.opacity(0.14), lineWidth: 0.5)
-                )
-        )
+        .background(innerRoundedBackground(cornerRadius: 10, highlighted: false))
+        .help("0% 不透明 → 100% 全透明")
     }
 
     private var computeCardsRow: some View {
@@ -2091,7 +2173,7 @@ struct RAMWidgetView: View {
                     let sW = max(0, CGFloat(snap.cpu.systemUsage) * w)
                     ZStack(alignment: .leading) {
                         RoundedRectangle(cornerRadius: 3, style: .continuous)
-                            .fill(Color.white.opacity(0.12))
+                            .fill(Color.primary.opacity(0.11))
                         HStack(spacing: 0) {
                             Rectangle().fill(Color.blue.opacity(0.92)).frame(width: uW)
                             Rectangle().fill(Color.orange.opacity(0.92)).frame(width: sW)
@@ -2134,7 +2216,7 @@ struct RAMWidgetView: View {
                 let ratio = snap.gpu.available ? snap.gpu.deviceUtilization : 0
                 ZStack(alignment: .leading) {
                     RoundedRectangle(cornerRadius: 3, style: .continuous)
-                        .fill(Color.white.opacity(0.12))
+                        .fill(Color.primary.opacity(0.11))
                     RoundedRectangle(cornerRadius: 3, style: .continuous)
                         .fill(
                             LinearGradient(
@@ -2173,12 +2255,21 @@ struct RAMWidgetView: View {
     }
 
     private func innerCardBackground(highlighted: Bool) -> some View {
-        RoundedRectangle(cornerRadius: 12, style: .continuous)
-            .fill(Color.white.opacity(highlighted ? 0.11 : 0.065))
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .stroke(Color.white.opacity(highlighted ? 0.24 : 0.13), lineWidth: 0.6)
-            )
+        innerRoundedBackground(cornerRadius: 12, highlighted: highlighted)
+    }
+
+    private func innerRoundedBackground(cornerRadius: CGFloat, highlighted: Bool) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        return ZStack {
+            if colorScheme == .dark {
+                shape.fill(Color.white.opacity((highlighted ? 0.13 : 0.075) * subCardScale))
+                shape.stroke(Color.white.opacity((highlighted ? 0.26 : 0.14) * subCardScale), lineWidth: 0.6)
+            } else {
+                shape.fill(Color.white.opacity((highlighted ? 0.48 : 0.34) * subCardScale))
+                shape.stroke(Color.white.opacity(0.65 * subCardScale), lineWidth: 0.6)
+                shape.stroke(Color.black.opacity(0.06 * subCardScale), lineWidth: 0.5)
+            }
+        }
     }
 
     private var cpuPerCorePanel: some View {
@@ -2216,7 +2307,7 @@ struct RAMWidgetView: View {
 
                                 GeometryReader { geo in
                                     ZStack(alignment: .leading) {
-                                        Capsule().fill(Color.white.opacity(0.12))
+                                        Capsule().fill(Color.primary.opacity(0.11))
                                         Capsule()
                                             .fill(tone.opacity(0.9))
                                             .frame(width: max(2, geo.size.width * CGFloat(core.usage)))
@@ -2228,7 +2319,7 @@ struct RAMWidgetView: View {
                             .padding(.vertical, 3.5)
                             .background(
                                 RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .fill(Color.white.opacity(0.055))
+                                    .fill(Color.white.opacity((colorScheme == .dark ? 0.055 : 0.28) * subCardScale))
                             )
                         }
                     }
@@ -2236,14 +2327,7 @@ struct RAMWidgetView: View {
             }
         }
         .padding(8)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.white.opacity(0.05))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .stroke(Color.white.opacity(0.12), lineWidth: 0.6)
-                )
-        )
+        .background(innerRoundedBackground(cornerRadius: 12, highlighted: false))
     }
 
     private var temperatureRowView: some View {
@@ -2268,14 +2352,7 @@ struct RAMWidgetView: View {
                 .padding(.horizontal, 6.5)
                 .padding(.vertical, 4.5)
                 .frame(maxWidth: .infinity)
-                .background(
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(Color.white.opacity(0.06))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                .stroke(Color.white.opacity(0.12), lineWidth: 0.5)
-                        )
-                )
+                .background(innerRoundedBackground(cornerRadius: 9, highlighted: false))
             }
         }
     }
@@ -2322,7 +2399,7 @@ struct RAMWidgetView: View {
 
             ZStack(alignment: .leading) {
                 RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .fill(Color.white.opacity(0.12))
+                    .fill(Color.primary.opacity(0.11))
 
                 HStack(spacing: 0) {
                     Rectangle().fill(Color.blue.opacity(0.92)).frame(width: appW)
@@ -2377,7 +2454,7 @@ struct RAMWidgetView: View {
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 5)
                 .padding(.vertical, 1)
-                .background(Capsule().fill(Color.white.opacity(0.10)))
+                .background(Capsule().fill(Color.primary.opacity(0.09)))
             Spacer()
         }
     }
@@ -2403,7 +2480,7 @@ struct RAMWidgetView: View {
                                 .foregroundStyle(.secondary)
                                 .padding(.horizontal, 3.5)
                                 .padding(.vertical, 0.5)
-                                .background(Capsule().fill(Color.white.opacity(0.10)))
+                                .background(Capsule().fill(Color.primary.opacity(0.09)))
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -2411,7 +2488,7 @@ struct RAMWidgetView: View {
                     GeometryReader { geo in
                         let ratio = min(1.0, Double(item.bytes) / Double(maxItemBytes))
                         ZStack(alignment: .leading) {
-                            Capsule().fill(Color.white.opacity(0.11))
+                            Capsule().fill(Color.primary.opacity(0.11))
                             Capsule()
                                 .fill(Color.blue.opacity(0.78))
                                 .frame(width: max(2, geo.size.width * CGFloat(ratio)))
@@ -2449,9 +2526,9 @@ struct RAMWidgetView: View {
         Menu("玻璃透明度") {
             ForEach(RAMMonitorViewModel.glassPresets, id: \.label) { preset in
                 Button {
-                    viewModel.glassOpacity = preset.value
+                    viewModel.glassTransparency = preset.value
                 } label: {
-                    let isSelected = abs(viewModel.glassOpacity - preset.value) < 0.03
+                    let isSelected = abs(viewModel.glassTransparency - preset.value) < 0.03
                     Text(isSelected ? "✓ \(preset.label)" : preset.label)
                 }
             }
@@ -2600,7 +2677,7 @@ enum PreviewRenderer {
             previewSnapshot: .preview,
             previewIcons: icons,
             previewCPUExpanded: cpuExpanded,
-            previewGlassOpacity: 0.22
+            previewGlassTransparency: 0.65
         )
 
         let canvasHeight: CGFloat = cpuExpanded ? 780 : 600
@@ -2712,6 +2789,10 @@ enum PreviewRenderer {
 
 // MARK: - Desktop Panel & AppDelegate
 
+final class DraggableContainerView: NSView {
+    override var mouseDownCanMoveWindow: Bool { true }
+}
+
 final class DraggableHostingView<Content: View>: NSHostingView<Content> {
     override var mouseDownCanMoveWindow: Bool { true }
 }
@@ -2795,8 +2876,9 @@ final class DesktopWidgetWindow: NSPanel {
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var panel: DesktopWidgetWindow!
+    private var containerView: DraggableContainerView!
+    private var glassBackdropView: NSView!
     private var hostingView: DraggableHostingView<RAMWidgetView>!
-    private var backingView: NSView!
     private let viewModel = RAMMonitorViewModel()
     private let widgetWidth: CGFloat = RAMWidgetView.widgetWidth
     private let cornerRadius: CGFloat = RAMWidgetView.cornerRadius
@@ -2825,31 +2907,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         applyWindowConfig()
 
-        hostingView = DraggableHostingView(rootView: RAMWidgetView(viewModel: viewModel))
-        hostingView.wantsLayer = true
-        hostingView.layer?.backgroundColor = NSColor.clear.cgColor
-        hostingView.autoresizingMask = [.width, .height]
+        containerView = DraggableContainerView(frame: NSRect(origin: .zero, size: initialSize))
+        containerView.wantsLayer = true
+        containerView.layer?.backgroundColor = NSColor.clear.cgColor
+        containerView.autoresizingMask = [.width, .height]
 
         if #available(macOS 26.0, *) {
+            // Keep style constant (.clear) with empty contentView so transparency fades smoothly with zero jumps
             let glassView = DraggableGlassEffectView(frame: NSRect(origin: .zero, size: initialSize))
+            glassView.style = .clear
             glassView.cornerRadius = cornerRadius
+            glassView.tintColor = nil
             glassView.autoresizingMask = [.width, .height]
-            hostingView.frame = glassView.bounds
-            glassView.contentView = hostingView
-            backingView = glassView
+            let emptyContent = DraggableContainerView(frame: glassView.bounds)
+            emptyContent.wantsLayer = true
+            emptyContent.layer?.backgroundColor = NSColor.clear.cgColor
+            emptyContent.autoresizingMask = [.width, .height]
+            glassView.contentView = emptyContent
+            glassBackdropView = glassView
         } else {
             let effectView = NSVisualEffectView(frame: NSRect(origin: .zero, size: initialSize))
-            effectView.material = .hudWindow
+            effectView.material = .popover
             effectView.blendingMode = .behindWindow
             effectView.state = .active
             effectView.maskImage = makeRoundedMaskImage(cornerRadius: cornerRadius)
             effectView.autoresizingMask = [.width, .height]
-            hostingView.frame = effectView.bounds
-            effectView.addSubview(hostingView)
-            backingView = effectView
+            glassBackdropView = effectView
         }
 
-        panel.contentView = backingView
+        hostingView = DraggableHostingView(rootView: RAMWidgetView(viewModel: viewModel))
+        hostingView.frame = containerView.bounds
+        hostingView.wantsLayer = true
+        hostingView.layer?.backgroundColor = NSColor.clear.cgColor
+        hostingView.autoresizingMask = [.width, .height]
+
+        containerView.addSubview(glassBackdropView)
+        containerView.addSubview(hostingView)
+
+        panel.contentView = containerView
         applyAppearanceConfig()
         resizeKeepingTopRightAnchor(animated: false)
         panel.orderFrontRegardless()
@@ -2897,14 +2992,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func applyAppearanceConfig() {
-        if #available(macOS 26.0, *), let glassView = backingView as? NSGlassEffectView {
-            glassView.style = viewModel.glassOpacity <= 0.40 ? .clear : .regular
-            let tintAlpha = max(0.0, min(0.50, viewModel.glassOpacity * 0.52))
-            glassView.tintColor = NSColor(calibratedWhite: 0.08, alpha: CGFloat(tintAlpha))
-        } else if let effectView = backingView as? NSVisualEffectView {
-            let alpha = max(0.20, min(0.95, 0.25 + viewModel.glassOpacity * 0.78))
-            effectView.alphaValue = CGFloat(alpha)
+        let t = min(1.0, max(0.0, viewModel.glassTransparency))
+        // Keep full native Liquid Glass backdrop from 0% to 72% while the frosted veil fades smoothly,
+        // then smoothly fade out the backdrop itself from 72% to 100% with zero discrete jump.
+        let backdropAlpha: Double
+        if t <= 0.72 {
+            backdropAlpha = 1.0
+        } else {
+            backdropAlpha = max(0.0, (1.0 - t) / 0.28)
         }
+        glassBackdropView.alphaValue = CGFloat(backdropAlpha)
     }
 
     private func resizeKeepingTopRightAnchor(animated: Bool) {

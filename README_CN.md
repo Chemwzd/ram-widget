@@ -2,7 +2,7 @@
 
 [![macOS](https://img.shields.io/badge/macOS-14%2B-000000?logo=apple&logoColor=white)](https://www.apple.com/macos/)
 [![Swift](https://img.shields.io/badge/Swift-5-F05138?logo=swift&logoColor=white)](https://www.swift.org/)
-[![Version](https://img.shields.io/badge/version-1.2.0-brightgreen.svg)](https://github.com/Chemwzd/ram-widget)
+[![Version](https://img.shields.io/badge/version-1.2.1-brightgreen.svg)](https://github.com/Chemwzd/ram-widget)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 轻量级原生 macOS 液态玻璃桌面监控小组件，实时显示 **CPU / GPU 使用率**（支持展开每颗核心负载）、**核心温度传感**、与「活动监视器」口径一致的 **RAM 分项明细** 与 **按应用聚合的占用排行**。基于 Swift / SwiftUI / AppKit 构建，零第三方依赖，零扫盘。
@@ -25,9 +25,9 @@
 - **与「活动监视器」口径一致的内存明细**：显示总容量、已用容量及占比、内存压力徽章（正常 / 警告 / 危急）、堆叠进度条，以及应用 / 联动 / 压缩 / 缓存 / 可用 / 交换六项细目。
 - **按应用 / 按进程占用排行**：支持显示前 5 / 8 / 12 项，采用内核真实的 `ri_phys_footprint`。默认按最外层 `.app` 应用包聚合辅助进程（如浏览器或 Electron 子进程），显示应用图标与 `×N` 进程数徽章。
 - **苹果 Liquid Glass 玻璃风格与透明度调节**：
-  - macOS 26+ 使用原生 **`NSGlassEffectView`**（随透明度自动切换 `.clear` / `.regular`）；macOS 14–15 使用带 `maskImage` 圆角遮罩的 **`NSVisualEffectView`**。
+  - macOS 26+ 使用原生 **`NSGlassEffectView`**（`.clear`）；macOS 14–15 使用带 `maskImage` 圆角遮罩的 **`NSVisualEffectView`**，同时适配浅色与深色模式。
   - 关闭矩形窗口阴影（`hasShadow = false`），彻底消除卡片底层隐约的透明方框。
-  - 支持 `5%–85%` 透明度调节（默认 `22%`）：提供 5 档菜单预设与右上角 **`◐`** 实时滑块条。
+  - 支持 **`0%`（完全不透明）到 `100%`（完全透明）** 的丝滑无跳变过渡调节（默认 `65%`）：提供 5 档菜单预设与右上角 **`◐`** 实时滑块条。
 - **一键在线更新**：点击顶部栏 `↻` 按钮（或菜单 → **一键更新到最新版**），按需检查 GitHub `main` 分支最新提交、下载源码包、在临时目录编译并签名，使用带回滚保护的原子替换方式更新并自动重启。
 - **流畅拖拽与低开销**：按住卡片任意位置即可拖动（自动放行滑块控件），贴合桌面层并跨所有桌面空间显示，不占用 Dock 图标（`LSUIElement`），不扫盘、无后台联网。
 
@@ -59,7 +59,7 @@ make uninstall
 | --- | --- | --- |
 | CPU 核心详情 | 点击 CPU 卡片 / 菜单切换 | 折叠 |
 | 温度传感 | 显示 / 隐藏 | 显示 |
-| 玻璃透明度 | 5 档预设（`10%`、`22%`、`38%`、`55%`、`75%`）与实时滑块（`5%–85%`） | `22%` |
+| 玻璃透明度 | 5 档预设（`0%`、`30%`、`65%`、`85%`、`100%`）与实时滑块（`0%` 不透明 → `100%` 全透明） | `65%` |
 | 聚合模式 | 按应用合并 / 按进程显示 | 按应用合并 |
 | 显示数量 | 前 5 / 8 / 12 项 | 前 8 项 |
 | 刷新间隔 | 2 秒 / 3 秒 / 5 秒 / 10 秒 | 3 秒 |
@@ -98,7 +98,7 @@ make uninstall
 
 ## 隐私与权限
 
-- **仅按需联网**：平时不发起任何后台网络请求，不含任何遥测统计；仅在你手动点击 `↻` 更新按钮时请求 `api.github.com` 与 `codeload.github.com` 获取源码并本地编译。
+- **仅按需联网**：平时不发起任何后台网络请求，不含任何遥测统计；仅在你手动点击 `↻` 更新按钮时请求 Git Smart HTTP `info/refs`（避免 `api.github.com` 每小时 60 次匿名限流）与 `codeload.github.com` 获取源码并本地编译。
 - **不扫盘**：不遍历用户目录，不写入缓存文件。
 - **仅本地偏好设置**：布局、显示与透明度配置保存在 `UserDefaults`；仅在手动开启开机自启时写入 `~/Library/LaunchAgents/io.github.chemwzd.ram-widget.plist`。
 - **本地 Ad-hoc 签名**：无需开发者证书，无需额外隐私授权（TCC）。
