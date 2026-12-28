@@ -2,6 +2,7 @@ import AppKit
 import CoreGraphics
 import Darwin
 import Foundation
+import IOKit
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -37,6 +38,107 @@ struct ProcessMemoryItem: Identifiable, Equatable {
     let iconPath: String?
 }
 
+struct CPUCoreUsage: Identifiable, Equatable {
+    let id: Int
+    let clusterIndex: Int
+    let usage: Double
+    let user: Double
+    let system: Double
+}
+
+struct CPUClusterInfo: Equatable {
+    let name: String
+    let coreCount: Int
+}
+
+struct CPUSnapshot: Equatable {
+    let totalUsage: Double
+    let userUsage: Double
+    let systemUsage: Double
+    let clusters: [CPUClusterInfo]
+    let cores: [CPUCoreUsage]
+
+    static let empty = CPUSnapshot(
+        totalUsage: 0,
+        userUsage: 0,
+        systemUsage: 0,
+        clusters: [],
+        cores: []
+    )
+
+    static let preview: CPUSnapshot = {
+        let clusters = [
+            CPUClusterInfo(name: "Performance", coreCount: 6),
+            CPUClusterInfo(name: "Efficiency", coreCount: 6),
+        ]
+        let pUsages: [(Double, Double)] = [
+            (0.42, 0.14), (0.31, 0.10), (0.28, 0.08),
+            (0.56, 0.18), (0.22, 0.07), (0.19, 0.06),
+        ]
+        let eUsages: [(Double, Double)] = [
+            (0.14, 0.06), (0.11, 0.04), (0.09, 0.05),
+            (0.17, 0.05), (0.08, 0.03), (0.06, 0.03),
+        ]
+        var cores: [CPUCoreUsage] = []
+        for (idx, pair) in pUsages.enumerated() {
+            cores.append(CPUCoreUsage(id: idx, clusterIndex: 0, usage: min(1.0, pair.0 + pair.1), user: pair.0, system: pair.1))
+        }
+        for (idx, pair) in eUsages.enumerated() {
+            cores.append(CPUCoreUsage(id: pUsages.count + idx, clusterIndex: 1, usage: min(1.0, pair.0 + pair.1), user: pair.0, system: pair.1))
+        }
+        let userAvg = cores.map(\.user).reduce(0, +) / Double(cores.count)
+        let sysAvg = cores.map(\.system).reduce(0, +) / Double(cores.count)
+        return CPUSnapshot(
+            totalUsage: min(1.0, userAvg + sysAvg),
+            userUsage: userAvg,
+            systemUsage: sysAvg,
+            clusters: clusters,
+            cores: cores
+        )
+    }()
+}
+
+struct GPUSnapshot: Equatable {
+    let name: String
+    let deviceUtilization: Double
+    let rendererUtilization: Double
+    let tilerUtilization: Double
+    let inUseMemoryBytes: UInt64
+    let available: Bool
+
+    static let empty = GPUSnapshot(
+        name: "GPU",
+        deviceUtilization: 0,
+        rendererUtilization: 0,
+        tilerUtilization: 0,
+        inUseMemoryBytes: 0,
+        available: false
+    )
+
+    static let preview = GPUSnapshot(
+        name: "Apple Silicon GPU",
+        deviceUtilization: 0.18,
+        rendererUtilization: 0.14,
+        tilerUtilization: 0.06,
+        inUseMemoryBytes: UInt64(1.25 * 1_073_741_824.0),
+        available: true
+    )
+}
+
+struct SensorReading: Identifiable, Equatable {
+    let id: String
+    let label: String
+    let celsius: Double
+    let peakCelsius: Double
+
+    static let preview: [SensorReading] = [
+        SensorReading(id: "cpu", label: "CPU", celsius: 42.3, peakCelsius: 48.1),
+        SensorReading(id: "gpu", label: "GPU", celsius: 39.0, peakCelsius: 41.2),
+        SensorReading(id: "ssd", label: "SSD", celsius: 31.4, peakCelsius: 33.0),
+        SensorReading(id: "battery", label: "电池", celsius: 26.2, peakCelsius: 26.5),
+    ]
+}
+
 struct RAMSnapshot {
     let totalBytes: UInt64
     let appBytes: UInt64
@@ -49,6 +151,9 @@ struct RAMSnapshot {
     let swapTotalBytes: UInt64
     let pressure: MemoryPressureLevel
     let topItems: [ProcessMemoryItem]
+    let cpu: CPUSnapshot
+    let gpu: GPUSnapshot
+    let temperatures: [SensorReading]
     let updatedAt: Date
 
     static let empty = RAMSnapshot(
@@ -63,6 +168,9 @@ struct RAMSnapshot {
         swapTotalBytes: 0,
         pressure: .normal,
         topItems: [],
+        cpu: .empty,
+        gpu: .empty,
+        temperatures: [],
         updatedAt: Date()
     )
 
@@ -102,6 +210,9 @@ struct RAMSnapshot {
             swapTotalBytes: swapTotal,
             pressure: .normal,
             topItems: items,
+            cpu: .preview,
+            gpu: .preview,
+            temperatures: SensorReading.preview,
             updatedAt: Date()
         )
     }()
@@ -129,6 +240,15 @@ enum MemoryFormatter {
         }
     }
 
+    static func formatCompactGB(_ bytes: UInt64) -> String {
+        let gb = Double(bytes) / 1_073_741_824.0
+        if gb >= 1.0 {
+            return String(format: "%.1f GB", gb)
+        }
+        let mb = Double(bytes) / 1_048_576.0
+        return String(format: "%.0f MB", mb)
+    }
+
     static func formatTotal(_ bytes: UInt64) -> String {
         let gb = Double(bytes) / 1_073_741_824.0
         if abs(gb - gb.rounded()) < 0.05 {
@@ -138,12 +258,604 @@ enum MemoryFormatter {
     }
 }
 
-// MARK: - Kernel Sampler
+enum ThermalStyle {
+    static func color(for celsius: Double) -> Color {
+        if celsius >= 75.0 { return .red }
+        if celsius >= 55.0 { return .orange }
+        return .green
+    }
+}
+
+enum LoadStyle {
+    static func color(for usage: Double) -> Color {
+        if usage >= 0.80 { return .red }
+        if usage >= 0.55 { return .orange }
+        if usage >= 0.30 { return .cyan }
+        return .blue
+    }
+}
+
+// MARK: - CPU Sampler
+
+final class CPUSampler {
+    private struct CoreTicks {
+        let user: UInt32
+        let system: UInt32
+        let idle: UInt32
+        let nice: UInt32
+    }
+
+    private let hostPort = mach_host_self()
+    private let clusters: [CPUClusterInfo]
+    private var previousTicks: [CoreTicks] = []
+
+    init() {
+        self.clusters = CPUSampler.detectClusters()
+    }
+
+    private static func sysctlString(_ name: String) -> String? {
+        var size: Int = 0
+        guard sysctlbyname(name, nil, &size, nil, 0) == 0, size > 1 else { return nil }
+        var buf = [CChar](repeating: 0, count: size)
+        guard sysctlbyname(name, &buf, &size, nil, 0) == 0 else { return nil }
+        buf[buf.count - 1] = 0
+        let s = String(cString: buf).trimmingCharacters(in: .whitespacesAndNewlines)
+        return s.isEmpty ? nil : s
+    }
+
+    private static func sysctlInt(_ name: String) -> Int? {
+        var value: Int32 = 0
+        var size = MemoryLayout<Int32>.size
+        guard sysctlbyname(name, &value, &size, nil, 0) == 0, value > 0 else { return nil }
+        return Int(value)
+    }
+
+    private static func detectClusters() -> [CPUClusterInfo] {
+        var result: [CPUClusterInfo] = []
+        for idx in 0..<4 {
+            guard let count = sysctlInt("hw.perflevel\(idx).logicalcpu"), count > 0 else {
+                break
+            }
+            let name = sysctlString("hw.perflevel\(idx).name") ?? "Cluster \(idx + 1)"
+            result.append(CPUClusterInfo(name: name, coreCount: count))
+        }
+        if !result.isEmpty {
+            return result
+        }
+        let ncpu = sysctlInt("hw.activecpu") ?? sysctlInt("hw.ncpu") ?? ProcessInfo.processInfo.processorCount
+        return [CPUClusterInfo(name: "CPU", coreCount: max(1, ncpu))]
+    }
+
+    private func readRawTicks() -> [CoreTicks]? {
+        var numCPUs: natural_t = 0
+        var cpuInfo: processor_info_array_t?
+        var numCPUInfo: mach_msg_type_number_t = 0
+
+        let rc = host_processor_info(hostPort, PROCESSOR_CPU_LOAD_INFO, &numCPUs, &cpuInfo, &numCPUInfo)
+        guard rc == KERN_SUCCESS, let info = cpuInfo else {
+            return nil
+        }
+        defer {
+            let byteCount = vm_size_t(numCPUInfo) * vm_size_t(MemoryLayout<integer_t>.stride)
+            vm_deallocate(mach_task_self_, vm_address_t(bitPattern: info), byteCount)
+        }
+
+        let coreCount = Int(numCPUs)
+        let stateStride = Int(CPU_STATE_MAX)
+        guard coreCount > 0, Int(numCPUInfo) >= coreCount * stateStride else {
+            return nil
+        }
+
+        var ticks: [CoreTicks] = []
+        ticks.reserveCapacity(coreCount)
+        for i in 0..<coreCount {
+            let base = i * stateStride
+            let user = UInt32(bitPattern: info[base + Int(CPU_STATE_USER)])
+            let system = UInt32(bitPattern: info[base + Int(CPU_STATE_SYSTEM)])
+            let idle = UInt32(bitPattern: info[base + Int(CPU_STATE_IDLE)])
+            let nice = UInt32(bitPattern: info[base + Int(CPU_STATE_NICE)])
+            ticks.append(CoreTicks(user: user, system: system, idle: idle, nice: nice))
+        }
+        return ticks
+    }
+
+    private func clusterIndex(forCore coreIndex: Int) -> Int {
+        var offset = 0
+        for (idx, cluster) in clusters.enumerated() {
+            if coreIndex < offset + cluster.coreCount {
+                return idx
+            }
+            offset += cluster.coreCount
+        }
+        return max(0, clusters.count - 1)
+    }
+
+    private func adjustedClusters(forCoreCount coreCount: Int) -> [CPUClusterInfo] {
+        let sum = clusters.reduce(0) { $0 + $1.coreCount }
+        if sum == coreCount && !clusters.isEmpty {
+            return clusters
+        }
+        if coreCount > 0 {
+            return [CPUClusterInfo(name: "CPU", coreCount: coreCount)]
+        }
+        return clusters
+    }
+
+    func sample() -> CPUSnapshot {
+        guard var current = readRawTicks() else {
+            return .empty
+        }
+
+        if previousTicks.count != current.count {
+            previousTicks = current
+            // Brief baseline interval on the background sampler queue so the first frame shows real usage
+            usleep(120_000)
+            if let next = readRawTicks(), next.count == current.count {
+                current = next
+            }
+        }
+
+        var totalUser: Double = 0
+        var totalSys: Double = 0
+        var totalAll: Double = 0
+        var cores: [CPUCoreUsage] = []
+        cores.reserveCapacity(current.count)
+
+        let effectiveClusters = adjustedClusters(forCoreCount: current.count)
+        let useDefaultMapping = effectiveClusters.count == clusters.count && effectiveClusters.first?.name == clusters.first?.name
+
+        for i in 0..<current.count {
+            let prev = previousTicks[i]
+            let curr = current[i]
+
+            let dUser = Double(curr.user &- prev.user)
+            let dNice = Double(curr.nice &- prev.nice)
+            let dSys = Double(curr.system &- prev.system)
+            let dIdle = Double(curr.idle &- prev.idle)
+            let dUserTotal = dUser + dNice
+            let dTotal = dUserTotal + dSys + dIdle
+
+            let uRatio = dTotal > 0 ? min(1.0, max(0.0, dUserTotal / dTotal)) : 0
+            let sRatio = dTotal > 0 ? min(1.0, max(0.0, dSys / dTotal)) : 0
+            let usedRatio = min(1.0, max(0.0, uRatio + sRatio))
+
+            totalUser += dUserTotal
+            totalSys += dSys
+            totalAll += dTotal
+
+            let cIdx = useDefaultMapping ? clusterIndex(forCore: i) : 0
+            cores.append(CPUCoreUsage(id: i, clusterIndex: cIdx, usage: usedRatio, user: uRatio, system: sRatio))
+        }
+
+        previousTicks = current
+
+        let overallUser = totalAll > 0 ? min(1.0, max(0.0, totalUser / totalAll)) : 0
+        let overallSys = totalAll > 0 ? min(1.0, max(0.0, totalSys / totalAll)) : 0
+        let overallTotal = min(1.0, max(0.0, overallUser + overallSys))
+
+        return CPUSnapshot(
+            totalUsage: overallTotal,
+            userUsage: overallUser,
+            systemUsage: overallSys,
+            clusters: effectiveClusters,
+            cores: cores
+        )
+    }
+}
+
+// MARK: - GPU Sampler
+
+final class GPUSampler {
+    func sample() -> GPUSnapshot {
+        var iterator: io_iterator_t = 0
+        let matching = IOServiceMatching("IOAccelerator")
+        let rc = IOServiceGetMatchingServices(kIOMainPortDefault, matching, &iterator)
+        guard rc == KERN_SUCCESS, iterator != 0 else {
+            return .empty
+        }
+        defer { IOObjectRelease(iterator) }
+
+        var best: GPUSnapshot?
+        var service = IOIteratorNext(iterator)
+        while service != 0 {
+            defer {
+                IOObjectRelease(service)
+                service = IOIteratorNext(iterator)
+            }
+
+            var unmanagedProps: Unmanaged<CFMutableDictionary>?
+            guard IORegistryEntryCreateCFProperties(service, &unmanagedProps, kCFAllocatorDefault, 0) == KERN_SUCCESS,
+                  let dict = unmanagedProps?.takeRetainedValue() as? [String: Any] else {
+                continue
+            }
+
+            guard let stats = dict["PerformanceStatistics"] as? [String: Any] else {
+                continue
+            }
+
+            let model = (dict["model"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "GPU"
+
+            func numberValue(_ key: String) -> Double {
+                if let n = stats[key] as? NSNumber {
+                    return n.doubleValue
+                }
+                return 0
+            }
+
+            let devicePct = numberValue("Device Utilization %")
+            let rendererPct = numberValue("Renderer Utilization %")
+            let tilerPct = numberValue("Tiler Utilization %")
+            let inUseMem = UInt64(max(0, numberValue("In use system memory")))
+            let allocMem = UInt64(max(0, numberValue("Alloc system memory")))
+            let memBytes = inUseMem > 0 ? inUseMem : allocMem
+
+            let candidate = GPUSnapshot(
+                name: model.isEmpty ? "GPU" : model,
+                deviceUtilization: min(1.0, max(0.0, devicePct / 100.0)),
+                rendererUtilization: min(1.0, max(0.0, rendererPct / 100.0)),
+                tilerUtilization: min(1.0, max(0.0, tilerPct / 100.0)),
+                inUseMemoryBytes: memBytes,
+                available: true
+            )
+
+            if let existing = best {
+                if candidate.deviceUtilization > existing.deviceUtilization ||
+                    (candidate.deviceUtilization == existing.deviceUtilization && candidate.inUseMemoryBytes > existing.inUseMemoryBytes) {
+                    best = candidate
+                }
+            } else {
+                best = candidate
+            }
+        }
+
+        return best ?? .empty
+    }
+}
+
+// MARK: - Temperature Sampler (AppleSMC + IOHID Fallback)
+
+@_silgen_name("IOHIDEventSystemClientCreate")
+private func _IOHIDEventSystemClientCreate(_ allocator: CFAllocator?) -> Unmanaged<CFTypeRef>?
+
+@_silgen_name("IOHIDEventSystemClientSetMatching")
+private func _IOHIDEventSystemClientSetMatching(_ client: CFTypeRef, _ match: CFDictionary)
+
+@_silgen_name("IOHIDEventSystemClientCopyServices")
+private func _IOHIDEventSystemClientCopyServices(_ client: CFTypeRef) -> Unmanaged<CFArray>?
+
+@_silgen_name("IOHIDServiceClientCopyProperty")
+private func _IOHIDServiceClientCopyProperty(_ service: CFTypeRef, _ key: CFString) -> Unmanaged<CFTypeRef>?
+
+@_silgen_name("IOHIDServiceClientCopyEvent")
+private func _IOHIDServiceClientCopyEvent(_ service: CFTypeRef, _ type: Int64, _ options: Int32, _ timeout: Int64) -> Unmanaged<CFTypeRef>?
+
+@_silgen_name("IOHIDEventGetFloatValue")
+private func _IOHIDEventGetFloatValue(_ event: CFTypeRef, _ field: Int32) -> Double
+
+final class TemperatureSampler {
+    private struct SMCKeyData_vers_t {
+        var major: UInt8 = 0
+        var minor: UInt8 = 0
+        var build: UInt8 = 0
+        var reserved: UInt8 = 0
+        var release: UInt16 = 0
+    }
+
+    private struct SMCKeyData_pLimitData_t {
+        var version: UInt16 = 0
+        var length: UInt16 = 0
+        var cpuPLimit: UInt32 = 0
+        var gpuPLimit: UInt32 = 0
+        var memPLimit: UInt32 = 0
+    }
+
+    private struct SMCKeyData_keyInfo_t {
+        var dataSize: UInt32 = 0
+        var dataType: UInt32 = 0
+        var dataAttributes: UInt8 = 0
+    }
+
+    private struct SMCKeyData_t {
+        var key: UInt32 = 0
+        var vers = SMCKeyData_vers_t()
+        var pLimitData = SMCKeyData_pLimitData_t()
+        var keyInfo = SMCKeyData_keyInfo_t()
+        var padding: UInt16 = 0
+        var result: UInt8 = 0
+        var status: UInt8 = 0
+        var data8: UInt8 = 0
+        var data32: UInt32 = 0
+        var bytes: (
+            UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8,
+            UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8,
+            UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8,
+            UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8
+        ) = (
+            0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0
+        )
+    }
+
+    private struct CachedSMCKey {
+        let code: UInt32
+        let dataType: UInt32
+        let dataSize: UInt32
+    }
+
+    private static let kSMCGetKeyInfo: UInt8 = 9
+    private static let kSMCReadKey: UInt8 = 5
+    private static let kSMCGetKeyFromIndex: UInt8 = 8
+    private static let kSMCHandleYPCEvent: UInt32 = 2
+    private static let kTypeFLT: UInt32 = 0x666C_7420 // "flt "
+    private static let kTypeSP78: UInt32 = 0x7370_3738 // "sp78"
+    private static let kTypeUI32: UInt32 = 0x7569_3332 // "ui32"
+    private static let kIOHIDEventTypeTemperature: Int64 = 15
+    private static let kIOHIDEventFieldTemperatureLevel: Int32 = 15 << 16
+
+    private var smcConn: io_connect_t = 0
+    private var cpuKeys: [CachedSMCKey] = []
+    private var gpuKeys: [CachedSMCKey] = []
+    private var socKeys: [CachedSMCKey] = []
+    private var ssdKeys: [CachedSMCKey] = []
+    private var batteryKeys: [CachedSMCKey] = []
+
+    private var hidClient: CFTypeRef?
+
+    init() {
+        setupSMC()
+        setupHIDFallback()
+    }
+
+    deinit {
+        if smcConn != 0 {
+            IOServiceClose(smcConn)
+            smcConn = 0
+        }
+    }
+
+    private static func fourCC(_ s: String) -> UInt32 {
+        var v: UInt32 = 0
+        for b in s.utf8.prefix(4) {
+            v = (v << 8) | UInt32(b)
+        }
+        return v
+    }
+
+    private static func fromFourCC(_ v: UInt32) -> String {
+        let bytes: [UInt8] = [
+            UInt8((v >> 24) & 0xFF),
+            UInt8((v >> 16) & 0xFF),
+            UInt8((v >> 8) & 0xFF),
+            UInt8(v & 0xFF),
+        ]
+        return String(bytes: bytes, encoding: .ascii) ?? "????"
+    }
+
+    private func smcCall(_ input: SMCKeyData_t) -> (kern_return_t, SMCKeyData_t) {
+        var inp = input
+        var out = SMCKeyData_t()
+        var outSize = MemoryLayout<SMCKeyData_t>.stride
+        let rc = IOConnectCallStructMethod(
+            smcConn,
+            Self.kSMCHandleYPCEvent,
+            &inp,
+            MemoryLayout<SMCKeyData_t>.stride,
+            &out,
+            &outSize
+        )
+        return (rc, out)
+    }
+
+    private func readSMCKeyInfo(code: UInt32) -> CachedSMCKey? {
+        var req = SMCKeyData_t()
+        req.key = code
+        req.data8 = Self.kSMCGetKeyInfo
+        let (rc, info) = smcCall(req)
+        guard rc == KERN_SUCCESS, info.result == 0 else { return nil }
+        return CachedSMCKey(code: code, dataType: info.keyInfo.dataType, dataSize: info.keyInfo.dataSize)
+    }
+
+    private func readSMCTemperature(_ key: CachedSMCKey) -> Double? {
+        var req = SMCKeyData_t()
+        req.key = key.code
+        req.keyInfo.dataSize = key.dataSize
+        req.data8 = Self.kSMCReadKey
+        let (rc, val) = smcCall(req)
+        guard rc == KERN_SUCCESS, val.result == 0 else { return nil }
+
+        let temp: Double
+        if key.dataType == Self.kTypeFLT && key.dataSize == 4 {
+            let f: Float = withUnsafeBytes(of: val.bytes) { raw in
+                raw.loadUnaligned(as: Float.self)
+            }
+            temp = Double(f)
+        } else if key.dataType == Self.kTypeSP78 && key.dataSize == 2 {
+            let (b0, b1) = withUnsafeBytes(of: val.bytes) { raw in
+                (raw[0], raw[1])
+            }
+            let signedRaw = Int16(bitPattern: (UInt16(b0) << 8) | UInt16(b1))
+            temp = Double(signedRaw) / 256.0
+        } else {
+            return nil
+        }
+
+        guard temp.isFinite, temp > 5.0, temp < 120.0 else { return nil }
+        return temp
+    }
+
+    private func readSMCKeyCount() -> Int {
+        guard let keyInfo = readSMCKeyInfo(code: Self.fourCC("#KEY")),
+              keyInfo.dataType == Self.kTypeUI32,
+              keyInfo.dataSize == 4 else {
+            return 0
+        }
+        var req = SMCKeyData_t()
+        req.key = keyInfo.code
+        req.keyInfo.dataSize = keyInfo.dataSize
+        req.data8 = Self.kSMCReadKey
+        let (rc, val) = smcCall(req)
+        guard rc == KERN_SUCCESS, val.result == 0 else { return 0 }
+        return withUnsafeBytes(of: val.bytes) { raw in
+            let v = (UInt32(raw[0]) << 24) | (UInt32(raw[1]) << 16) | (UInt32(raw[2]) << 8) | UInt32(raw[3])
+            return Int(v)
+        }
+    }
+
+    private func setupSMC() {
+        let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSMC"))
+        guard service != 0 else { return }
+        defer { IOObjectRelease(service) }
+
+        var conn: io_connect_t = 0
+        guard IOServiceOpen(service, mach_task_self_, 0, &conn) == KERN_SUCCESS, conn != 0 else {
+            return
+        }
+        self.smcConn = conn
+
+        let keyCount = readSMCKeyCount()
+        guard keyCount > 0 else { return }
+
+        let excludedKeys: Set<String> = ["TCHP", "TCMb"]
+        for idx in 0..<keyCount {
+            var req = SMCKeyData_t()
+            req.data8 = Self.kSMCGetKeyFromIndex
+            req.data32 = UInt32(idx)
+            let (rc, out) = smcCall(req)
+            guard rc == KERN_SUCCESS, out.result == 0 else { continue }
+
+            let name = Self.fromFourCC(out.key)
+            guard name.hasPrefix("T"), !excludedKeys.contains(name) else { continue }
+
+            guard let info = readSMCKeyInfo(code: out.key),
+                  info.dataType == Self.kTypeFLT || info.dataType == Self.kTypeSP78,
+                  readSMCTemperature(info) != nil else {
+                continue
+            }
+
+            let prefix = String(name.prefix(2))
+            switch prefix {
+            case "Tp", "Te", "Tc", "TC":
+                cpuKeys.append(info)
+            case "Tg", "TG":
+                gpuKeys.append(info)
+            case "Ts", "TJ", "TP":
+                socKeys.append(info)
+            case "TH", "TN":
+                ssdKeys.append(info)
+            case "TB":
+                batteryKeys.append(info)
+            default:
+                break
+            }
+        }
+    }
+
+    private func setupHIDFallback() {
+        guard let client = _IOHIDEventSystemClientCreate(kCFAllocatorDefault)?.takeRetainedValue() else {
+            return
+        }
+        let match: [String: Any] = ["PrimaryUsagePage": 0xFF00, "PrimaryUsage": 5]
+        _IOHIDEventSystemClientSetMatching(client, match as CFDictionary)
+        self.hidClient = client
+    }
+
+    private func aggregate(_ values: [Double]) -> (avg: Double, max: Double)? {
+        guard !values.isEmpty else { return nil }
+        let sum = values.reduce(0, +)
+        let peak = values.max() ?? 0
+        return (sum / Double(values.count), peak)
+    }
+
+    private func sampleHIDBuckets() -> (soc: [Double], ssd: [Double], battery: [Double]) {
+        guard let client = hidClient,
+              let services = _IOHIDEventSystemClientCopyServices(client)?.takeRetainedValue() as? [AnyObject] else {
+            return ([], [], [])
+        }
+        var socVals: [Double] = []
+        var ssdVals: [Double] = []
+        var batVals: [Double] = []
+
+        for service in services {
+            let name = (_IOHIDServiceClientCopyProperty(service, "Product" as CFString)?.takeRetainedValue() as? String) ?? ""
+            let lower = name.lowercased()
+            if lower.contains("tcal") || lower.contains("tdev") {
+                continue
+            }
+            guard let event = _IOHIDServiceClientCopyEvent(service, Self.kIOHIDEventTypeTemperature, 0, 0)?.takeRetainedValue() else {
+                continue
+            }
+            let val = _IOHIDEventGetFloatValue(event, Self.kIOHIDEventFieldTemperatureLevel)
+            guard val.isFinite, val > 5.0, val < 120.0 else { continue }
+
+            if lower.contains("tdie") {
+                socVals.append(val)
+            } else if lower.contains("nand") {
+                ssdVals.append(val)
+            } else if lower.contains("battery") {
+                batVals.append(val)
+            }
+        }
+        return (socVals, ssdVals, batVals)
+    }
+
+    func sample() -> [SensorReading] {
+        var cpuStat: (avg: Double, max: Double)?
+        var gpuStat: (avg: Double, max: Double)?
+        var socStat: (avg: Double, max: Double)?
+        var ssdStat: (avg: Double, max: Double)?
+        var batStat: (avg: Double, max: Double)?
+
+        if smcConn != 0 {
+            cpuStat = aggregate(cpuKeys.compactMap { readSMCTemperature($0) })
+            gpuStat = aggregate(gpuKeys.compactMap { readSMCTemperature($0) })
+            socStat = aggregate(socKeys.compactMap { readSMCTemperature($0) })
+            ssdStat = aggregate(ssdKeys.compactMap { readSMCTemperature($0) })
+            batStat = aggregate(batteryKeys.compactMap { readSMCTemperature($0) })
+        }
+
+        if cpuStat == nil || socStat == nil || ssdStat == nil || batStat == nil {
+            let hid = sampleHIDBuckets()
+            if socStat == nil { socStat = aggregate(hid.soc) }
+            if ssdStat == nil { ssdStat = aggregate(hid.ssd) }
+            if batStat == nil { batStat = aggregate(hid.battery) }
+        }
+
+        var readings: [SensorReading] = []
+        if let cpu = cpuStat {
+            readings.append(SensorReading(id: "cpu", label: "CPU", celsius: cpu.avg, peakCelsius: cpu.max))
+        } else if let soc = socStat {
+            readings.append(SensorReading(id: "soc", label: "SoC", celsius: soc.avg, peakCelsius: soc.max))
+        }
+
+        if let gpu = gpuStat {
+            readings.append(SensorReading(id: "gpu", label: "GPU", celsius: gpu.avg, peakCelsius: gpu.max))
+        }
+
+        if let ssd = ssdStat {
+            readings.append(SensorReading(id: "ssd", label: "SSD", celsius: ssd.avg, peakCelsius: ssd.max))
+        }
+
+        if let bat = batStat {
+            readings.append(SensorReading(id: "battery", label: "电池", celsius: bat.avg, peakCelsius: bat.max))
+        } else if cpuStat != nil, let soc = socStat {
+            readings.append(SensorReading(id: "soc", label: "SoC", celsius: soc.avg, peakCelsius: soc.max))
+        }
+
+        return Array(readings.prefix(4))
+    }
+}
+
+// MARK: - RAM & System Sampler
 
 final class RAMSampler {
     private let hostPort = mach_host_self()
     private let totalBytes: UInt64
     private let pageSize: UInt64
+    private let cpuSampler = CPUSampler()
+    private let gpuSampler = GPUSampler()
+    private let tempSampler = TemperatureSampler()
 
     init() {
         var mem: UInt64 = 0
@@ -161,7 +873,7 @@ final class RAMSampler {
         self.pageSize = ps > 0 ? UInt64(ps) : 16384
     }
 
-    func sample(groupByApp: Bool, topCount: Int) -> RAMSnapshot {
+    func sample(groupByApp: Bool, topCount: Int, includeTemperatures: Bool) -> RAMSnapshot {
         var vm = vm_statistics64_data_t()
         var count = mach_msg_type_number_t(MemoryLayout<vm_statistics64_data_t>.stride / MemoryLayout<integer_t>.stride)
         let kerr: kern_return_t = withUnsafeMutablePointer(to: &vm) { ptr in
@@ -211,6 +923,9 @@ final class RAMSampler {
         let pressure = MemoryPressureLevel(rawValue: Int(pressureRaw)) ?? .normal
 
         let topItems = sampleTopProcesses(groupByApp: groupByApp, topCount: topCount)
+        let cpuSnap = cpuSampler.sample()
+        let gpuSnap = gpuSampler.sample()
+        let temps = includeTemperatures ? tempSampler.sample() : []
 
         return RAMSnapshot(
             totalBytes: totalBytes,
@@ -224,6 +939,9 @@ final class RAMSampler {
             swapTotalBytes: swapTotal,
             pressure: pressure,
             topItems: topItems,
+            cpu: cpuSnap,
+            gpu: gpuSnap,
+            temperatures: temps,
             updatedAt: Date()
         )
     }
@@ -442,9 +1160,21 @@ final class RAMMonitorViewModel: ObservableObject {
         static let refreshInterval = "refreshInterval"
         static let alwaysOnTop = "alwaysOnTop"
         static let positionLocked = "positionLocked"
+        static let cpuExpanded = "cpuExpanded"
+        static let showTemperatures = "showTemperatures"
+        static let glassOpacity = "glassOpacity"
         static let windowX = "windowX"
         static let windowY = "windowY"
     }
+
+    static let glassOpacityRange: ClosedRange<Double> = 0.05...0.85
+    static let glassPresets: [(label: String, value: Double)] = [
+        ("极透 10%", 0.10),
+        ("清透 22%", 0.22),
+        ("通透 38%", 0.38),
+        ("半透 55%", 0.55),
+        ("磨砂 75%", 0.75),
+    ]
 
     @Published var snapshot: RAMSnapshot = .empty
     @Published var groupByApp: Bool {
@@ -483,10 +1213,44 @@ final class RAMMonitorViewModel: ObservableObject {
             onWindowConfigChanged?()
         }
     }
+    @Published var cpuExpanded: Bool {
+        didSet {
+            guard !isPreview else { return }
+            defaults.set(cpuExpanded, forKey: PrefKey.cpuExpanded)
+            onLayoutConfigChanged?()
+        }
+    }
+    @Published var showTemperatures: Bool {
+        didSet {
+            guard !isPreview else { return }
+            defaults.set(showTemperatures, forKey: PrefKey.showTemperatures)
+            onLayoutConfigChanged?()
+            refreshNow()
+        }
+    }
+    @Published var glassOpacity: Double {
+        didSet {
+            let clamped = min(Self.glassOpacityRange.upperBound, max(Self.glassOpacityRange.lowerBound, glassOpacity))
+            if clamped != glassOpacity {
+                glassOpacity = clamped
+                return
+            }
+            guard !isPreview else { return }
+            defaults.set(glassOpacity, forKey: PrefKey.glassOpacity)
+            onAppearanceConfigChanged?()
+        }
+    }
+    @Published var showGlassSlider: Bool = false {
+        didSet {
+            guard !isPreview else { return }
+            onLayoutConfigChanged?()
+        }
+    }
     @Published var launchAtLogin: Bool
 
     var onWindowConfigChanged: (() -> Void)?
     var onLayoutConfigChanged: (() -> Void)?
+    var onAppearanceConfigChanged: (() -> Void)?
 
     let isPreview: Bool
     private let defaults = UserDefaults.standard
@@ -500,7 +1264,12 @@ final class RAMMonitorViewModel: ObservableObject {
         return icon
     }()
 
-    init(previewSnapshot: RAMSnapshot? = nil, previewIcons: [String: NSImage] = [:]) {
+    init(
+        previewSnapshot: RAMSnapshot? = nil,
+        previewIcons: [String: NSImage] = [:],
+        previewCPUExpanded: Bool = false,
+        previewGlassOpacity: Double = 0.22
+    ) {
         if let previewSnapshot = previewSnapshot {
             self.isPreview = true
             self.sampler = nil
@@ -509,6 +1278,10 @@ final class RAMMonitorViewModel: ObservableObject {
             self.refreshInterval = 3.0
             self.alwaysOnTop = false
             self.positionLocked = false
+            self.cpuExpanded = previewCPUExpanded
+            self.showTemperatures = !previewSnapshot.temperatures.isEmpty
+            self.glassOpacity = previewGlassOpacity
+            self.showGlassSlider = false
             self.launchAtLogin = true
             self.snapshot = previewSnapshot
             self.iconCache = previewIcons
@@ -532,6 +1305,20 @@ final class RAMMonitorViewModel: ObservableObject {
 
         self.alwaysOnTop = defaults.bool(forKey: PrefKey.alwaysOnTop)
         self.positionLocked = defaults.bool(forKey: PrefKey.positionLocked)
+        self.cpuExpanded = defaults.bool(forKey: PrefKey.cpuExpanded)
+
+        if defaults.object(forKey: PrefKey.showTemperatures) != nil {
+            self.showTemperatures = defaults.bool(forKey: PrefKey.showTemperatures)
+        } else {
+            self.showTemperatures = true
+        }
+
+        if defaults.object(forKey: PrefKey.glassOpacity) != nil {
+            let savedOpacity = defaults.double(forKey: PrefKey.glassOpacity)
+            self.glassOpacity = min(Self.glassOpacityRange.upperBound, max(Self.glassOpacityRange.lowerBound, savedOpacity))
+        } else {
+            self.glassOpacity = 0.22
+        }
 
         refreshNow()
         restartTimer()
@@ -604,18 +1391,40 @@ final class RAMMonitorViewModel: ObservableObject {
         guard let sampler = sampler else { return }
         let group = groupByApp
         let top = topCount
+        let includeTemps = showTemperatures
         queue.async { [weak self] in
             guard let self = self else { return }
-            let snap = sampler.sample(groupByApp: group, topCount: top)
+            let snap = sampler.sample(groupByApp: group, topCount: top, includeTemperatures: includeTemps)
             DispatchQueue.main.async { [weak self] in
-                self?.snapshot = snap
+                guard let self = self else { return }
+                let prevTempEmpty = self.snapshot.temperatures.isEmpty
+                self.snapshot = snap
+                if prevTempEmpty != snap.temperatures.isEmpty {
+                    self.onLayoutConfigChanged?()
+                }
             }
         }
     }
 
     var estimatedHeight: CGFloat {
-        // Header + stacked bar + 3-row grid + divider + section header + topCount rows + padding
-        return 178 + CGFloat(topCount) * 23 + 12
+        var h: CGFloat = 290 + CGFloat(topCount) * 23
+        if showTemperatures && !snapshot.temperatures.isEmpty {
+            h += 42
+        }
+        if showGlassSlider {
+            h += 38
+        }
+        if cpuExpanded {
+            let clusters = snapshot.cpu.clusters
+            if !clusters.isEmpty {
+                for cluster in clusters {
+                    let rows = Int(ceil(Double(cluster.coreCount) / 5.0))
+                    h += 24 + CGFloat(rows) * 32
+                }
+                h += 18
+            }
+        }
+        return h
     }
 }
 
@@ -623,6 +1432,9 @@ final class RAMMonitorViewModel: ObservableObject {
 
 struct RAMWidgetView: View {
     @ObservedObject var viewModel: RAMMonitorViewModel
+
+    static let widgetWidth: CGFloat = 324
+    static let cornerRadius: CGFloat = 22
 
     private var snap: RAMSnapshot { viewModel.snapshot }
     private var usedPct: Double {
@@ -634,23 +1446,55 @@ struct RAMWidgetView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            headerView
+        VStack(alignment: .leading, spacing: 9) {
+            topBarView
+
+            if viewModel.showGlassSlider {
+                glassSliderBarView
+            }
+
+            computeCardsRow
+
+            if viewModel.cpuExpanded && !snap.cpu.cores.isEmpty {
+                cpuPerCorePanel
+            }
+
+            if viewModel.showTemperatures && !snap.temperatures.isEmpty {
+                temperatureRowView
+            }
+
+            glassDivider
+
+            ramHeaderView
             stackedBarView
             detailGridView
 
-            Rectangle()
-                .fill(Color.primary.opacity(0.10))
-                .frame(height: 0.75)
+            glassDivider
 
             rankingHeaderView
             rankingListView
         }
-        .padding(14)
-        .frame(width: 310, alignment: .topLeading)
+        .padding(13)
+        .frame(width: Self.widgetWidth, alignment: .topLeading)
+        .background(
+            RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
+                .fill(Color.black.opacity(viewModel.glassOpacity * 0.28))
+        )
         .overlay(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .stroke(Color.white.opacity(0.16), lineWidth: 1)
+            RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
+                .stroke(
+                    LinearGradient(
+                        colors: [
+                            Color.white.opacity(0.42),
+                            Color.white.opacity(0.14),
+                            Color.white.opacity(0.05),
+                            Color.white.opacity(0.24),
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: 0.9
+                )
                 .allowsHitTesting(false)
         )
         .contextMenu {
@@ -658,42 +1502,43 @@ struct RAMWidgetView: View {
         }
     }
 
-    private var headerView: some View {
+    private var glassDivider: some View {
+        Rectangle()
+            .fill(Color.white.opacity(0.12))
+            .frame(height: 0.6)
+    }
+
+    private var topBarView: some View {
         HStack(spacing: 6) {
-            Image(systemName: "memorychip")
-                .font(.system(size: 13, weight: .semibold))
+            Image(systemName: "waveform.path.ecg")
+                .font(.system(size: 11.5, weight: .semibold))
                 .foregroundStyle(.secondary)
 
-            Text("内存")
-                .font(.system(size: 13, weight: .semibold))
+            Text("系统监控")
+                .font(.system(size: 12, weight: .semibold))
 
-            HStack(spacing: 4) {
-                Circle()
-                    .fill(snap.pressure.color)
-                    .frame(width: 6, height: 6)
-                Text(snap.pressure.label)
-                    .font(.system(size: 10, weight: .medium))
+            if viewModel.positionLocked {
+                Image(systemName: "lock.fill")
+                    .font(.system(size: 9))
+                    .foregroundStyle(.secondary)
             }
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(Capsule().fill(snap.pressure.color.opacity(0.16)))
 
             Spacer(minLength: 4)
 
-            Text("\(MemoryFormatter.format(snap.usedBytes)) / \(MemoryFormatter.formatTotal(snap.totalBytes))")
-                .font(.system(size: 11, weight: .medium).monospacedDigit())
-                .foregroundStyle(.secondary)
+            if !viewModel.isPreview {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.18)) {
+                        viewModel.showGlassSlider.toggle()
+                    }
+                } label: {
+                    Image(systemName: "circle.lefthalf.filled")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(viewModel.showGlassSlider ? Color.white : Color.secondary)
+                        .frame(width: 20, height: 18)
+                }
+                .buttonStyle(.plain)
+                .help("调节玻璃透明度")
 
-            Text(String(format: "%.0f%%", usedPct * 100))
-                .font(.system(size: 12, weight: .semibold).monospacedDigit())
-                .frame(minWidth: 30, alignment: .trailing)
-
-            if viewModel.isPreview {
-                Image(systemName: "ellipsis.circle")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .fixedSize()
-            } else {
                 Menu {
                     widgetMenuContent
                 } label: {
@@ -704,7 +1549,308 @@ struct RAMWidgetView: View {
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
                 .fixedSize()
+            } else {
+                Image(systemName: "circle.lefthalf.filled")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+                Image(systemName: "ellipsis.circle")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .fixedSize()
             }
+        }
+    }
+
+    private var glassSliderBarView: some View {
+        HStack(spacing: 7) {
+            Text("透明度")
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(.secondary)
+
+            Slider(value: $viewModel.glassOpacity, in: RAMMonitorViewModel.glassOpacityRange)
+                .controlSize(.mini)
+
+            Text("\(Int((viewModel.glassOpacity * 100).rounded()))%")
+                .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                .frame(width: 30, alignment: .trailing)
+
+            Button("完成") {
+                withAnimation(.easeInOut(duration: 0.18)) {
+                    viewModel.showGlassSlider = false
+                }
+            }
+            .font(.system(size: 10, weight: .medium))
+            .buttonStyle(.plain)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(Capsule().fill(Color.white.opacity(0.14)))
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 5)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color.white.opacity(0.08))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .stroke(Color.white.opacity(0.14), lineWidth: 0.5)
+                )
+        )
+    }
+
+    private var computeCardsRow: some View {
+        HStack(spacing: 8) {
+            cpuSummaryCard
+            gpuSummaryCard
+        }
+    }
+
+    private var cpuSummaryCard: some View {
+        Button {
+            if !viewModel.isPreview {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    viewModel.cpuExpanded.toggle()
+                }
+            }
+        } label: {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 4) {
+                    Image(systemName: "cpu")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    Text("CPU")
+                        .font(.system(size: 11, weight: .semibold))
+                    Image(systemName: viewModel.cpuExpanded ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 2)
+                    Text(String(format: "%.0f%%", snap.cpu.totalUsage * 100))
+                        .font(.system(size: 12, weight: .bold).monospacedDigit())
+                }
+
+                GeometryReader { geo in
+                    let w = geo.size.width
+                    let uW = max(0, CGFloat(snap.cpu.userUsage) * w)
+                    let sW = max(0, CGFloat(snap.cpu.systemUsage) * w)
+                    ZStack(alignment: .leading) {
+                        RoundedRectangle(cornerRadius: 3, style: .continuous)
+                            .fill(Color.white.opacity(0.12))
+                        HStack(spacing: 0) {
+                            Rectangle().fill(Color.blue.opacity(0.92)).frame(width: uW)
+                            Rectangle().fill(Color.orange.opacity(0.92)).frame(width: sW)
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
+                    }
+                }
+                .frame(height: 5)
+
+                Text(String(format: "用户 %.0f%% · 系统 %.0f%%", snap.cpu.userUsage * 100, snap.cpu.systemUsage * 100))
+                    .font(.system(size: 9.5).monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 7)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(innerCardBackground(highlighted: viewModel.cpuExpanded))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(viewModel.cpuExpanded ? "点击收起核心详情" : "点击展开每个核心细节")
+    }
+
+    private var gpuSummaryCard: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 4) {
+                Image(systemName: "cube.transparent")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                Text("GPU")
+                    .font(.system(size: 11, weight: .semibold))
+                Spacer(minLength: 2)
+                Text(snap.gpu.available ? String(format: "%.0f%%", snap.gpu.deviceUtilization * 100) : "—")
+                    .font(.system(size: 12, weight: .bold).monospacedDigit())
+            }
+
+            GeometryReader { geo in
+                let w = geo.size.width
+                let ratio = snap.gpu.available ? snap.gpu.deviceUtilization : 0
+                ZStack(alignment: .leading) {
+                    RoundedRectangle(cornerRadius: 3, style: .continuous)
+                        .fill(Color.white.opacity(0.12))
+                    RoundedRectangle(cornerRadius: 3, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [Color.teal.opacity(0.9), Color.cyan.opacity(0.9)],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
+                        .frame(width: max(0, CGFloat(ratio) * w))
+                }
+            }
+            .frame(height: 5)
+
+            if snap.gpu.available {
+                if snap.gpu.inUseMemoryBytes > 0 {
+                    Text(String(format: "渲染 %.0f%% · 显存 %@", snap.gpu.rendererUtilization * 100, MemoryFormatter.formatCompactGB(snap.gpu.inUseMemoryBytes)))
+                        .font(.system(size: 9.5).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                } else {
+                    Text(String(format: "渲染 %.0f%% · 切片 %.0f%%", snap.gpu.rendererUtilization * 100, snap.gpu.tilerUtilization * 100))
+                        .font(.system(size: 9.5).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            } else {
+                Text("暂不可用")
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 7)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(innerCardBackground(highlighted: false))
+    }
+
+    private func innerCardBackground(highlighted: Bool) -> some View {
+        RoundedRectangle(cornerRadius: 12, style: .continuous)
+            .fill(Color.white.opacity(highlighted ? 0.11 : 0.065))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .stroke(Color.white.opacity(highlighted ? 0.24 : 0.13), lineWidth: 0.6)
+            )
+    }
+
+    private var cpuPerCorePanel: some View {
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 5), count: 5)
+        return VStack(alignment: .leading, spacing: 7) {
+            ForEach(Array(snap.cpu.clusters.enumerated()), id: \.offset) { clusterIdx, cluster in
+                let clusterCores = snap.cpu.cores.filter { $0.clusterIndex == clusterIdx }
+                let avg = clusterCores.isEmpty ? 0 : (clusterCores.map(\.usage).reduce(0, +) / Double(clusterCores.count))
+
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 5) {
+                        Text(cluster.name)
+                            .font(.system(size: 10, weight: .semibold))
+                        Text("· \(clusterCores.count)核")
+                            .font(.system(size: 9.5))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Text(String(format: "均 %.0f%%", avg * 100))
+                            .font(.system(size: 9.5, weight: .medium).monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+
+                    LazyVGrid(columns: columns, spacing: 4) {
+                        ForEach(clusterCores) { core in
+                            let tone = LoadStyle.color(for: core.usage)
+                            VStack(alignment: .leading, spacing: 2.5) {
+                                HStack(spacing: 1) {
+                                    Text("C\(core.id + 1)")
+                                        .font(.system(size: 8.5, weight: .medium).monospacedDigit())
+                                        .foregroundStyle(.secondary)
+                                    Spacer(minLength: 0)
+                                    Text(String(format: "%.0f%%", core.usage * 100))
+                                        .font(.system(size: 8.5, weight: .semibold).monospacedDigit())
+                                }
+
+                                GeometryReader { geo in
+                                    ZStack(alignment: .leading) {
+                                        Capsule().fill(Color.white.opacity(0.12))
+                                        Capsule()
+                                            .fill(tone.opacity(0.9))
+                                            .frame(width: max(2, geo.size.width * CGFloat(core.usage)))
+                                    }
+                                }
+                                .frame(height: 3)
+                            }
+                            .padding(.horizontal, 4.5)
+                            .padding(.vertical, 3.5)
+                            .background(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(Color.white.opacity(0.055))
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        .padding(8)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color.white.opacity(0.05))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .stroke(Color.white.opacity(0.12), lineWidth: 0.6)
+                )
+        )
+    }
+
+    private var temperatureRowView: some View {
+        HStack(spacing: 6) {
+            ForEach(snap.temperatures) { sensor in
+                let tone = ThermalStyle.color(for: sensor.celsius)
+                HStack(spacing: 4) {
+                    Circle()
+                        .fill(tone)
+                        .frame(width: 5, height: 5)
+                    VStack(alignment: .leading, spacing: 0.5) {
+                        Text(sensor.label)
+                            .font(.system(size: 8.5, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                        Text(String(format: "%.0f°C", sensor.celsius))
+                            .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 6.5)
+                .padding(.vertical, 4.5)
+                .frame(maxWidth: .infinity)
+                .background(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(Color.white.opacity(0.06))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .stroke(Color.white.opacity(0.12), lineWidth: 0.5)
+                        )
+                )
+            }
+        }
+    }
+
+    private var ramHeaderView: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "memorychip")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.secondary)
+
+            Text("内存")
+                .font(.system(size: 12.5, weight: .semibold))
+
+            HStack(spacing: 4) {
+                Circle()
+                    .fill(snap.pressure.color)
+                    .frame(width: 5.5, height: 5.5)
+                Text(snap.pressure.label)
+                    .font(.system(size: 9.5, weight: .medium))
+            }
+            .padding(.horizontal, 5.5)
+            .padding(.vertical, 1.5)
+            .background(Capsule().fill(snap.pressure.color.opacity(0.18)))
+
+            Spacer(minLength: 4)
+
+            Text("\(MemoryFormatter.format(snap.usedBytes)) / \(MemoryFormatter.formatTotal(snap.totalBytes))")
+                .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+                .foregroundStyle(.secondary)
+
+            Text(String(format: "%.0f%%", usedPct * 100))
+                .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
+                .frame(minWidth: 28, alignment: .trailing)
         }
     }
 
@@ -718,21 +1864,21 @@ struct RAMWidgetView: View {
 
             ZStack(alignment: .leading) {
                 RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .fill(Color.primary.opacity(0.12))
+                    .fill(Color.white.opacity(0.12))
 
                 HStack(spacing: 0) {
-                    Rectangle().fill(Color.blue.opacity(0.9)).frame(width: appW)
-                    Rectangle().fill(Color.orange.opacity(0.9)).frame(width: wiredW)
-                    Rectangle().fill(Color.purple.opacity(0.9)).frame(width: compW)
+                    Rectangle().fill(Color.blue.opacity(0.92)).frame(width: appW)
+                    Rectangle().fill(Color.orange.opacity(0.92)).frame(width: wiredW)
+                    Rectangle().fill(Color.purple.opacity(0.92)).frame(width: compW)
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
             }
         }
-        .frame(height: 8)
+        .frame(height: 7.5)
     }
 
     private var detailGridView: some View {
-        VStack(spacing: 5) {
+        VStack(spacing: 4.5) {
             HStack(spacing: 12) {
                 metricCell(color: .blue, label: "应用", value: MemoryFormatter.format(snap.appBytes))
                 metricCell(color: .orange, label: "联动", value: MemoryFormatter.format(snap.wiredBytes))
@@ -752,13 +1898,13 @@ struct RAMWidgetView: View {
         HStack(spacing: 5) {
             Circle()
                 .fill(color)
-                .frame(width: 6, height: 6)
+                .frame(width: 5.5, height: 5.5)
             Text(label)
-                .font(.system(size: 11))
+                .font(.system(size: 10.5))
                 .foregroundStyle(.secondary)
             Spacer(minLength: 4)
             Text(value)
-                .font(.system(size: 11, weight: .medium).monospacedDigit())
+                .font(.system(size: 10.5, weight: .medium).monospacedDigit())
         }
         .frame(maxWidth: .infinity)
     }
@@ -766,25 +1912,20 @@ struct RAMWidgetView: View {
     private var rankingHeaderView: some View {
         HStack(spacing: 6) {
             Text("占用排行")
-                .font(.system(size: 11, weight: .semibold))
+                .font(.system(size: 10.5, weight: .semibold))
                 .foregroundStyle(.secondary)
             Text(viewModel.groupByApp ? "按应用" : "按进程")
-                .font(.system(size: 9.5, weight: .medium))
+                .font(.system(size: 9, weight: .medium))
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 5)
                 .padding(.vertical, 1)
-                .background(Capsule().fill(Color.primary.opacity(0.08)))
+                .background(Capsule().fill(Color.white.opacity(0.10)))
             Spacer()
-            if viewModel.positionLocked {
-                Image(systemName: "lock.fill")
-                    .font(.system(size: 9.5))
-                    .foregroundStyle(.secondary)
-            }
         }
     }
 
     private var rankingListView: some View {
-        VStack(spacing: 5) {
+        VStack(spacing: 4.5) {
             ForEach(snap.topItems) { item in
                 HStack(spacing: 6) {
                     Image(nsImage: viewModel.icon(for: item))
@@ -794,17 +1935,17 @@ struct RAMWidgetView: View {
 
                     HStack(spacing: 4) {
                         Text(item.name)
-                            .font(.system(size: 11))
+                            .font(.system(size: 10.5))
                             .lineLimit(1)
                             .truncationMode(.tail)
 
                         if viewModel.groupByApp && item.processCount > 1 {
                             Text("×\(item.processCount)")
-                                .font(.system(size: 9, weight: .medium).monospacedDigit())
+                                .font(.system(size: 8.5, weight: .medium).monospacedDigit())
                                 .foregroundStyle(.secondary)
                                 .padding(.horizontal, 3.5)
                                 .padding(.vertical, 0.5)
-                                .background(Capsule().fill(Color.primary.opacity(0.08)))
+                                .background(Capsule().fill(Color.white.opacity(0.10)))
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -812,16 +1953,16 @@ struct RAMWidgetView: View {
                     GeometryReader { geo in
                         let ratio = min(1.0, Double(item.bytes) / Double(maxItemBytes))
                         ZStack(alignment: .leading) {
-                            Capsule().fill(Color.primary.opacity(0.10))
+                            Capsule().fill(Color.white.opacity(0.11))
                             Capsule()
-                                .fill(Color.blue.opacity(0.75))
+                                .fill(Color.blue.opacity(0.78))
                                 .frame(width: max(2, geo.size.width * CGFloat(ratio)))
                         }
                     }
                     .frame(width: 46, height: 3.5)
 
                     Text(MemoryFormatter.format(item.bytes))
-                        .font(.system(size: 11, weight: .medium).monospacedDigit())
+                        .font(.system(size: 10.5, weight: .medium).monospacedDigit())
                         .frame(width: 56, alignment: .trailing)
                 }
                 .frame(height: 18)
@@ -831,6 +1972,41 @@ struct RAMWidgetView: View {
 
     @ViewBuilder
     private var widgetMenuContent: some View {
+        Button {
+            withAnimation(.easeInOut(duration: 0.2)) {
+                viewModel.cpuExpanded.toggle()
+            }
+        } label: {
+            Text(viewModel.cpuExpanded ? "收起 CPU 核心详情" : "展开 CPU 核心详情")
+        }
+
+        Button {
+            withAnimation(.easeInOut(duration: 0.2)) {
+                viewModel.showTemperatures.toggle()
+            }
+        } label: {
+            Text(viewModel.showTemperatures ? "✓ 显示温度传感" : "显示温度传感")
+        }
+
+        Menu("玻璃透明度") {
+            ForEach(RAMMonitorViewModel.glassPresets, id: \.label) { preset in
+                Button {
+                    viewModel.glassOpacity = preset.value
+                } label: {
+                    let isSelected = abs(viewModel.glassOpacity - preset.value) < 0.03
+                    Text(isSelected ? "✓ \(preset.label)" : preset.label)
+                }
+            }
+            Divider()
+            Button(viewModel.showGlassSlider ? "隐藏透明度滑块" : "调节玻璃透明度滑块…") {
+                withAnimation(.easeInOut(duration: 0.18)) {
+                    viewModel.showGlassSlider.toggle()
+                }
+            }
+        }
+
+        Divider()
+
         Button {
             viewModel.groupByApp.toggle()
         } label: {
@@ -945,7 +2121,7 @@ enum PreviewRenderer {
     }
 
     @MainActor
-    static func render(to outputPath: String) -> Bool {
+    static func render(to outputPath: String, cpuExpanded: Bool = false) -> Bool {
         let icons: [String: NSImage] = [
             "demo:safari": makeDemoIcon(symbol: "safari", startColor: NSColor(calibratedRed: 0.16, green: 0.62, blue: 0.98, alpha: 1), endColor: NSColor(calibratedRed: 0.11, green: 0.36, blue: 0.89, alpha: 1)),
             "demo:xcode": makeDemoIcon(symbol: "hammer.fill", startColor: NSColor(calibratedRed: 0.14, green: 0.56, blue: 0.99, alpha: 1), endColor: NSColor(calibratedRed: 0.09, green: 0.32, blue: 0.78, alpha: 1)),
@@ -957,14 +2133,20 @@ enum PreviewRenderer {
             "demo:terminal": makeDemoIcon(symbol: "terminal.fill", startColor: NSColor(calibratedRed: 0.26, green: 0.28, blue: 0.32, alpha: 1), endColor: NSColor(calibratedRed: 0.12, green: 0.13, blue: 0.16, alpha: 1)),
         ]
 
-        let previewVM = RAMMonitorViewModel(previewSnapshot: .preview, previewIcons: icons)
+        let previewVM = RAMMonitorViewModel(
+            previewSnapshot: .preview,
+            previewIcons: icons,
+            previewCPUExpanded: cpuExpanded,
+            previewGlassOpacity: 0.22
+        )
 
+        let canvasHeight: CGFloat = cpuExpanded ? 780 : 600
         let canvas = ZStack {
             LinearGradient(
                 colors: [
-                    Color(red: 0.09, green: 0.11, blue: 0.20),
-                    Color(red: 0.14, green: 0.12, blue: 0.28),
-                    Color(red: 0.08, green: 0.16, blue: 0.25),
+                    Color(red: 0.08, green: 0.11, blue: 0.22),
+                    Color(red: 0.16, green: 0.13, blue: 0.32),
+                    Color(red: 0.06, green: 0.19, blue: 0.28),
                 ],
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
@@ -972,42 +2154,42 @@ enum PreviewRenderer {
             .overlay(
                 ZStack {
                     Circle()
-                        .fill(Color(red: 0.24, green: 0.45, blue: 0.95).opacity(0.32))
+                        .fill(Color(red: 0.24, green: 0.50, blue: 0.98).opacity(0.40))
+                        .frame(width: 300, height: 300)
+                        .blur(radius: 64)
+                        .offset(x: -115, y: -180)
+                    Circle()
+                        .fill(Color(red: 0.62, green: 0.28, blue: 0.92).opacity(0.36))
                         .frame(width: 280, height: 280)
-                        .blur(radius: 60)
-                        .offset(x: -110, y: -120)
+                        .blur(radius: 64)
+                        .offset(x: 130, y: 120)
                     Circle()
-                        .fill(Color(red: 0.58, green: 0.26, blue: 0.88).opacity(0.28))
-                        .frame(width: 260, height: 260)
-                        .blur(radius: 60)
-                        .offset(x: 120, y: 110)
-                    Circle()
-                        .fill(Color(red: 0.10, green: 0.68, blue: 0.72).opacity(0.20))
-                        .frame(width: 220, height: 220)
-                        .blur(radius: 55)
-                        .offset(x: -90, y: 140)
+                        .fill(Color(red: 0.08, green: 0.72, blue: 0.76).opacity(0.28))
+                        .frame(width: 250, height: 250)
+                        .blur(radius: 58)
+                        .offset(x: -95, y: 210)
                 }
             )
 
             RAMWidgetView(viewModel: previewVM)
                 .background(
-                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    RoundedRectangle(cornerRadius: RAMWidgetView.cornerRadius, style: .continuous)
                         .fill(
                             LinearGradient(
                                 colors: [
-                                    Color(red: 0.16, green: 0.17, blue: 0.22).opacity(0.84),
-                                    Color(red: 0.12, green: 0.13, blue: 0.17).opacity(0.88),
+                                    Color.white.opacity(0.14),
+                                    Color.white.opacity(0.06),
+                                    Color(red: 0.08, green: 0.10, blue: 0.16).opacity(0.22),
                                 ],
                                 startPoint: .topLeading,
                                 endPoint: .bottomTrailing
                             )
                         )
                 )
-                .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-                .shadow(color: Color.black.opacity(0.45), radius: 24, x: 0, y: 12)
+                .clipShape(RoundedRectangle(cornerRadius: RAMWidgetView.cornerRadius, style: .continuous))
                 .environment(\.colorScheme, .dark)
         }
-        .frame(width: 460, height: 470)
+        .frame(width: 460, height: canvasHeight)
 
         let renderer = ImageRenderer(content: canvas)
         renderer.scale = 2.0
@@ -1067,75 +2249,213 @@ enum PreviewRenderer {
 
 // MARK: - Desktop Panel & AppDelegate
 
+final class DraggableHostingView<Content: View>: NSHostingView<Content> {
+    override var mouseDownCanMoveWindow: Bool { true }
+}
+
+@available(macOS 26.0, *)
+final class DraggableGlassEffectView: NSGlassEffectView {
+    override var mouseDownCanMoveWindow: Bool { true }
+}
+
 final class DesktopWidgetWindow: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
+
+    var isPositionLocked: Bool = false
+    var onOriginChanged: ((NSPoint) -> Void)?
+
+    private var dragStartMouse: NSPoint = .zero
+    private var dragStartOrigin: NSPoint = .zero
+    private var isDraggingWindow: Bool = false
+    private var ignoreDrag: Bool = false
+
+    private func isInteractiveDragControl(at windowPoint: NSPoint) -> Bool {
+        var view = contentView?.hitTest(windowPoint)
+        while let current = view {
+            if current is NSSlider || current is NSScroller {
+                return true
+            }
+            view = current.superview
+        }
+        return false
+    }
+
+    override func sendEvent(_ event: NSEvent) {
+        switch event.type {
+        case .leftMouseDown:
+            isDraggingWindow = false
+            ignoreDrag = isPositionLocked || isInteractiveDragControl(at: event.locationInWindow)
+            dragStartMouse = NSEvent.mouseLocation
+            dragStartOrigin = frame.origin
+            super.sendEvent(event)
+
+        case .leftMouseDragged:
+            if !ignoreDrag && !isPositionLocked {
+                let currentMouse = NSEvent.mouseLocation
+                let dx = currentMouse.x - dragStartMouse.x
+                let dy = currentMouse.y - dragStartMouse.y
+                if isDraggingWindow || hypot(dx, dy) >= 4.0 {
+                    isDraggingWindow = true
+                    setFrameOrigin(NSPoint(x: dragStartOrigin.x + dx, y: dragStartOrigin.y + dy))
+                    return
+                }
+            }
+            super.sendEvent(event)
+
+        case .leftMouseUp:
+            if isDraggingWindow {
+                isDraggingWindow = false
+                onOriginChanged?(frame.origin)
+                if let cancelEvent = NSEvent.mouseEvent(
+                    with: .leftMouseUp,
+                    location: NSPoint(x: -1000, y: -1000),
+                    modifierFlags: event.modifierFlags,
+                    timestamp: event.timestamp,
+                    windowNumber: windowNumber,
+                    context: nil,
+                    eventNumber: event.eventNumber,
+                    clickCount: 1,
+                    pressure: 0
+                ) {
+                    super.sendEvent(cancelEvent)
+                }
+                return
+            }
+            super.sendEvent(event)
+
+        default:
+            super.sendEvent(event)
+        }
+    }
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var panel: DesktopWidgetWindow!
+    private var hostingView: DraggableHostingView<RAMWidgetView>!
+    private var backingView: NSView!
     private let viewModel = RAMMonitorViewModel()
-    private let widgetWidth: CGFloat = 310
+    private let widgetWidth: CGFloat = RAMWidgetView.widgetWidth
+    private let cornerRadius: CGFloat = RAMWidgetView.cornerRadius
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
 
         let initialHeight = viewModel.estimatedHeight
-        let initialOrigin = resolveInitialOrigin(size: NSSize(width: widgetWidth, height: initialHeight))
+        let initialSize = NSSize(width: widgetWidth, height: initialHeight)
+        let initialOrigin = resolveInitialOrigin(size: initialSize)
 
         panel = DesktopWidgetWindow(
-            contentRect: NSRect(origin: initialOrigin, size: NSSize(width: widgetWidth, height: initialHeight)),
+            contentRect: NSRect(origin: initialOrigin, size: initialSize),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
         )
         panel.isOpaque = false
         panel.backgroundColor = .clear
-        panel.hasShadow = true
+        // Disable AppKit rectangular window shadow so no faint box appears around the rounded glass card
+        panel.hasShadow = false
         panel.delegate = self
         panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+        panel.onOriginChanged = { [weak self] origin in
+            self?.viewModel.saveWindowOrigin(origin)
+        }
         applyWindowConfig()
 
-        let effectView = NSVisualEffectView(frame: NSRect(origin: .zero, size: NSSize(width: widgetWidth, height: initialHeight)))
-        effectView.material = .hudWindow
-        effectView.blendingMode = .behindWindow
-        effectView.state = .active
-        effectView.wantsLayer = true
-        effectView.layer?.cornerRadius = 20
-        effectView.layer?.masksToBounds = true
-        effectView.autoresizingMask = [.width, .height]
-
-        let hostingView = NSHostingView(rootView: RAMWidgetView(viewModel: viewModel))
-        hostingView.frame = effectView.bounds
+        hostingView = DraggableHostingView(rootView: RAMWidgetView(viewModel: viewModel))
+        hostingView.wantsLayer = true
+        hostingView.layer?.backgroundColor = NSColor.clear.cgColor
         hostingView.autoresizingMask = [.width, .height]
-        effectView.addSubview(hostingView)
 
-        panel.contentView = effectView
+        if #available(macOS 26.0, *) {
+            let glassView = DraggableGlassEffectView(frame: NSRect(origin: .zero, size: initialSize))
+            glassView.cornerRadius = cornerRadius
+            glassView.autoresizingMask = [.width, .height]
+            hostingView.frame = glassView.bounds
+            glassView.contentView = hostingView
+            backingView = glassView
+        } else {
+            let effectView = NSVisualEffectView(frame: NSRect(origin: .zero, size: initialSize))
+            effectView.material = .hudWindow
+            effectView.blendingMode = .behindWindow
+            effectView.state = .active
+            effectView.maskImage = makeRoundedMaskImage(cornerRadius: cornerRadius)
+            effectView.autoresizingMask = [.width, .height]
+            hostingView.frame = effectView.bounds
+            effectView.addSubview(hostingView)
+            backingView = effectView
+        }
+
+        panel.contentView = backingView
+        applyAppearanceConfig()
+        resizeKeepingTopRightAnchor(animated: false)
         panel.orderFrontRegardless()
 
         viewModel.onWindowConfigChanged = { [weak self] in
             self?.applyWindowConfig()
         }
-        viewModel.onLayoutConfigChanged = { [weak self] in
-            self?.resizeKeepingTopRightAnchor()
+        viewModel.onAppearanceConfigChanged = { [weak self] in
+            self?.applyAppearanceConfig()
         }
+        viewModel.onLayoutConfigChanged = { [weak self] in
+            DispatchQueue.main.async {
+                self?.resizeKeepingTopRightAnchor(animated: true)
+            }
+        }
+    }
+
+    private func makeRoundedMaskImage(cornerRadius: CGFloat) -> NSImage {
+        let edgeLength = cornerRadius * 2.0 + 2.0
+        let size = NSSize(width: edgeLength, height: edgeLength)
+        let image = NSImage(size: size, flipped: false) { rect in
+            NSColor.black.setFill()
+            NSBezierPath(roundedRect: rect, xRadius: cornerRadius, yRadius: cornerRadius).fill()
+            return true
+        }
+        image.capInsets = NSEdgeInsets(
+            top: cornerRadius,
+            left: cornerRadius,
+            bottom: cornerRadius,
+            right: cornerRadius
+        )
+        image.resizingMode = .stretch
+        return image
     }
 
     private func applyWindowConfig() {
         let desktopLevel = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
         panel.level = viewModel.alwaysOnTop ? .floating : desktopLevel
+        panel.isPositionLocked = viewModel.positionLocked
+        panel.isMovable = !viewModel.positionLocked
         panel.isMovableByWindowBackground = !viewModel.positionLocked
         if viewModel.alwaysOnTop {
             panel.orderFrontRegardless()
         }
     }
 
-    private func resizeKeepingTopRightAnchor() {
+    private func applyAppearanceConfig() {
+        if #available(macOS 26.0, *), let glassView = backingView as? NSGlassEffectView {
+            glassView.style = viewModel.glassOpacity <= 0.40 ? .clear : .regular
+            let tintAlpha = max(0.0, min(0.50, viewModel.glassOpacity * 0.52))
+            glassView.tintColor = NSColor(calibratedWhite: 0.08, alpha: CGFloat(tintAlpha))
+        } else if let effectView = backingView as? NSVisualEffectView {
+            let alpha = max(0.20, min(0.95, 0.25 + viewModel.glassOpacity * 0.78))
+            effectView.alphaValue = CGFloat(alpha)
+        }
+    }
+
+    private func resizeKeepingTopRightAnchor(animated: Bool) {
+        hostingView.layoutSubtreeIfNeeded()
+        let fitted = ceil(hostingView.fittingSize.height)
+        let newHeight = max(220, fitted > 50 ? fitted : viewModel.estimatedHeight)
+
         let oldFrame = panel.frame
-        let newHeight = viewModel.estimatedHeight
+        if abs(oldFrame.height - newHeight) < 1.0 && abs(oldFrame.width - widgetWidth) < 1.0 {
+            return
+        }
         let newY = oldFrame.maxY - newHeight
         let newFrame = NSRect(x: oldFrame.origin.x, y: newY, width: widgetWidth, height: newHeight)
-        panel.setFrame(newFrame, display: true, animate: true)
+        panel.setFrame(newFrame, display: true, animate: animated)
         viewModel.saveWindowOrigin(newFrame.origin)
     }
 
@@ -1176,7 +2496,24 @@ if let flagIndex = args.firstIndex(of: "--render-preview") {
     }
     _ = NSApplication.shared
     let ok = MainActor.assumeIsolated {
-        PreviewRenderer.render(to: outputPath)
+        PreviewRenderer.render(to: outputPath, cpuExpanded: false)
+    }
+    exit(ok ? 0 : 1)
+}
+
+if let flagIndex = args.firstIndex(of: "--render-preview-expanded") {
+    guard flagIndex + 1 < args.count else {
+        fputs("Usage: RAMWidget --render-preview-expanded <output.png>\n", stderr)
+        exit(2)
+    }
+    let outputPath = args[flagIndex + 1]
+    guard Thread.isMainThread else {
+        fputs("Error: --render-preview-expanded must run on the main thread\n", stderr)
+        exit(1)
+    }
+    _ = NSApplication.shared
+    let ok = MainActor.assumeIsolated {
+        PreviewRenderer.render(to: outputPath, cpuExpanded: true)
     }
     exit(ok ? 0 : 1)
 }

@@ -19,7 +19,8 @@ uninstall:
 
 preview: build
 	@./build/$(APP_NAME)/Contents/MacOS/RAMWidget --render-preview assets/preview.png
-	@echo "==> Rendered assets/preview.png"
+	@./build/$(APP_NAME)/Contents/MacOS/RAMWidget --render-preview-expanded assets/preview-expanded.png
+	@echo "==> Rendered assets/preview.png and assets/preview-expanded.png"
 
 clean:
 	@rm -rf build

@@ -38,9 +38,9 @@ cat > "${STAGE_BUNDLE}/Contents/Info.plist" << EOF
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.0.0</string>
+    <string>1.1.0</string>
     <key>CFBundleVersion</key>
-    <string>1</string>
+    <string>2</string>
     <key>LSUIElement</key>
     <true/>
     <key>LSMinimumSystemVersion</key>
@@ -56,6 +56,7 @@ swiftc -swift-version 5 -O \
   -framework SwiftUI \
   -framework Foundation \
   -framework CoreGraphics \
+  -framework IOKit \
   -framework UniformTypeIdentifiers \
   "${ROOT_DIR}/Sources/main.swift" \
   -o "${STAGE_BUNDLE}/Contents/MacOS/${EXECUTABLE_NAME}"

@@ -2,29 +2,37 @@
 
 [![macOS](https://img.shields.io/badge/macOS-14%2B-000000?logo=apple&logoColor=white)](https://www.apple.com/macos/)
 [![Swift](https://img.shields.io/badge/Swift-5-F05138?logo=swift&logoColor=white)](https://www.swift.org/)
+[![Version](https://img.shields.io/badge/version-1.1.0-brightgreen.svg)](https://github.com/Chemwzd/ram-widget)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-轻量级原生 macOS 桌面毛玻璃内存监控小组件，实时显示内存分项明细与按应用聚合的占用排行。基于 Swift / SwiftUI / AppKit 构建，零第三方依赖，零扫盘。
+轻量级原生 macOS 液态玻璃桌面监控小组件，实时显示 **CPU / GPU 使用率**（支持展开每颗核心负载）、**核心温度传感**、与「活动监视器」口径一致的 **RAM 分项明细** 与 **按应用聚合的占用排行**。基于 Swift / SwiftUI / AppKit 构建，零第三方依赖，零扫盘。
 
 [English](README.md) | **简体中文**
 
 <p align="center">
-  <img src="assets/preview.png" alt="RAMWidget 效果预览" width="460" />
+  <img src="assets/preview.png" alt="RAMWidget 折叠态预览" width="380" />
+  <img src="assets/preview-expanded.png" alt="RAMWidget CPU 核心展开态预览" width="380" />
 </p>
 
-> *说明：预览图由应用自身的 SwiftUI 视图使用脱敏示例数据直接渲染生成（`--render-preview`）。*
+> *说明：两张预览图均由应用自身的 SwiftUI 视图使用脱敏示例数据直接渲染生成（`make preview`）。*
 
 ## 功能特性
 
+- **CPU / GPU 实时使用率与核心详情展开**：
+  - 并排展示 **CPU**（用户 / 系统堆叠条）与 **GPU**（设备占用率、渲染占比及显存使用量）玻璃卡片。
+  - **点击 CPU 卡片展开每颗核心细节**：按 Apple Silicon `hw.perflevel*` 拓扑自动分组（例如 *Super / Performance* 或 *Performance / Efficiency*），显示单核实时负载与色彩进度条。
+- **核心温度传感模块**：紧凑的 **CPU / GPU / SSD / 电池**（台式机型自动回退显示 **SoC**）温度胶囊条，按温度自动变色（`<55°C` 绿、`55–75°C` 橙、`≥75°C` 红）。直读 `AppleSMC` 并以 `IOHIDEventSystemClient` 兜底，无需 root 权限。
 - **与「活动监视器」口径一致的内存明细**：显示总容量、已用容量及占比、内存压力徽章（正常 / 警告 / 危急）、堆叠进度条，以及应用 / 联动 / 压缩 / 缓存 / 可用 / 交换六项细目。
 - **按应用 / 按进程占用排行**：支持显示前 5 / 8 / 12 项，采用内核真实的 `ri_phys_footprint`。默认按最外层 `.app` 应用包聚合辅助进程（如浏览器或 Electron 子进程），显示应用图标与 `×N` 进程数徽章。
-- **原生毛玻璃桌面卡片**：使用 `NSVisualEffectView`（`.hudWindow`）贴合桌面层，跨所有桌面空间显示，不占用 Dock 图标（`LSUIElement`），支持拖动并记住位置。
-- **低开销、不伤硬盘**：仅通过 `sysctl`、`host_statistics64`、`proc_listallpids` 和 `proc_pid_rusage` 读取只读内核统计，**不扫描目录、不产生后台磁盘写入**。
-- **实时可配置**：右键卡片或点击右上角 `⋯` 菜单，可随时切换聚合模式、排行数量、刷新间隔、窗口层级、锁定位置与开机自动启动。
+- **苹果 Liquid Glass 玻璃风格与透明度调节**：
+  - macOS 26+ 使用原生 **`NSGlassEffectView`**（随透明度自动切换 `.clear` / `.regular`）；macOS 14–15 使用带 `maskImage` 圆角遮罩的 **`NSVisualEffectView`**。
+  - 关闭矩形窗口阴影（`hasShadow = false`），彻底消除卡片底层隐约的透明方框。
+  - 支持 `5%–85%` 透明度调节（默认 `22%`）：提供 5 档菜单预设与右上角 **`◐`** 实时滑块条。
+- **流畅拖拽与低开销**：按住卡片任意位置即可拖动（自动放行滑块控件），贴合桌面层并跨所有桌面空间显示，不占用 Dock 图标（`LSUIElement`），不扫盘、不联网。
 
 ## 环境要求
 
-- macOS 14.0（Sonoma）及更高版本
+- macOS 14.0（Sonoma）及更高版本（macOS 26+ 启用原生 `NSGlassEffectView` 液态玻璃效果）
 - Xcode Command Line Tools（`xcode-select --install`）
 
 ## 快速开始
@@ -44,10 +52,13 @@ make uninstall
 
 ## 交互与配置
 
-右键卡片任意位置或点击右上角 `⋯` 图标即可打开菜单：
+右键卡片任意位置或点击右上角 `⋯` 图标即可打开菜单（点击 `◐` 快速开关透明度滑块）：
 
 | 选项 | 可选值 | 默认值 |
 | --- | --- | --- |
+| CPU 核心详情 | 点击 CPU 卡片 / 菜单切换 | 折叠 |
+| 温度传感 | 显示 / 隐藏 | 显示 |
+| 玻璃透明度 | 5 档预设（`10%`、`22%`、`38%`、`55%`、`75%`）与实时滑块（`5%–85%`） | `22%` |
 | 聚合模式 | 按应用合并 / 按进程显示 | 按应用合并 |
 | 显示数量 | 前 5 / 8 / 12 项 | 前 8 项 |
 | 刷新间隔 | 2 秒 / 3 秒 / 5 秒 / 10 秒 | 3 秒 |
@@ -58,18 +69,23 @@ make uninstall
 
 ## 实现原理
 
-所有数据均在后台 `utility` 队列通过 macOS 内核只读接口采集：
+所有数据均在后台 `utility` 队列通过 macOS 内核与硬件只读接口采集：
 
 | 指标 | 系统接口 |
 | --- | --- |
+| CPU 总使用率与单核负载 | `host_processor_info`（`PROCESSOR_CPU_LOAD_INFO`） |
+| CPU 核心群组拓扑 | `sysctl`（`hw.perflevel*.name`、`hw.perflevel*.logicalcpu`） |
+| GPU 使用率与显存 | IOKit `IOAccelerator`（`PerformanceStatistics`） |
+| 核心温度 | `AppleSMC`（`IOConnectCallStructMethod`）+ `IOHIDEventSystemClient` 回退 |
 | 物理内存总量 | `sysctl`（`CTL_HW`、`HW_MEMSIZE`） |
 | 应用 / 联动 / 压缩 / 缓存 / 可用 | `host_statistics64`（`HOST_VM_INFO64`） |
 | 交换内存 | `sysctlbyname("vm.swapusage")` |
 | 内存压力等级 | `sysctlbyname("kern.memorystatus_vm_pressure_level")` |
 | 进程物理内存足迹 | `proc_listallpids` + `proc_pid_rusage`（`RUSAGE_INFO_V4`） |
 | 应用包聚合与图标 | `proc_pidpath` + `NSWorkspace.shared.icon(forFile:)` |
+| 玻璃背景层 | `NSGlassEffectView`（macOS 26+）/ `NSVisualEffectView` + `maskImage`（macOS 14–15） |
 
-计算公式（与系统「活动监视器」一致）：
+内存计算公式（与系统「活动监视器」一致）：
 - `应用 = (internal_page_count - purgeable_count) × pageSize`
 - `联动 = wire_count × pageSize`
 - `压缩 = compressor_page_count × pageSize`
@@ -83,7 +99,7 @@ make uninstall
 
 - **无联网行为**：不发起任何网络请求，不含任何遥测统计。
 - **不扫盘**：不遍历用户目录，不写入缓存文件。
-- **仅本地偏好设置**：配置保存在 `UserDefaults`；仅在手动开启开机自启时写入 `~/Library/LaunchAgents/io.github.chemwzd.ram-widget.plist`。
+- **仅本地偏好设置**：布局、显示与透明度配置保存在 `UserDefaults`；仅在手动开启开机自启时写入 `~/Library/LaunchAgents/io.github.chemwzd.ram-widget.plist`。
 - **本地 Ad-hoc 签名**：无需开发者证书，无需额外隐私授权（TCC）。
 
 ## 重新生成预览图
@@ -92,7 +108,7 @@ make uninstall
 make preview
 ```
 
-该命令会构建应用并调用 `RAMWidget --render-preview assets/preview.png`，使用脱敏示例数据渲染预览图。
+该命令会构建应用并使用脱敏示例数据生成 `assets/preview.png`（`--render-preview`）与 `assets/preview-expanded.png`（`--render-preview-expanded`）。
 
 ## 许可证
 

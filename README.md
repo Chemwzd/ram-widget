@@ -2,29 +2,37 @@
 
 [![macOS](https://img.shields.io/badge/macOS-14%2B-000000?logo=apple&logoColor=white)](https://www.apple.com/macos/)
 [![Swift](https://img.shields.io/badge/Swift-5-F05138?logo=swift&logoColor=white)](https://www.swift.org/)
+[![Version](https://img.shields.io/badge/version-1.1.0-brightgreen.svg)](https://github.com/Chemwzd/ram-widget)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-Lightweight native macOS desktop RAM widget with live memory breakdown and per-app ranking — built with Swift, SwiftUI, and AppKit, with zero external dependencies and zero disk scanning.
+Lightweight native macOS Liquid Glass desktop widget for live **CPU & GPU utilization** (with expandable per-core details), **core temperatures**, **Activity Monitor–accurate RAM breakdown**, and **per-app memory ranking** — built with Swift, SwiftUI, and AppKit, with zero external dependencies and zero disk scanning.
 
 **English** | [简体中文](README_CN.md)
 
 <p align="center">
-  <img src="assets/preview.png" alt="RAMWidget Preview" width="460" />
+  <img src="assets/preview.png" alt="RAMWidget Compact Preview" width="380" />
+  <img src="assets/preview-expanded.png" alt="RAMWidget CPU Per-Core Expanded Preview" width="380" />
 </p>
 
-> *Note: The preview image is rendered directly from the app's SwiftUI view using deterministic sample data (`--render-preview`).*
+> *Note: Both preview images are rendered directly from the app's SwiftUI view using anonymized sample data (`make preview`).*
 
 ## Features
 
-- **Activity Monitor–accurate RAM breakdown**: Displays total, used, and percentage usage, a color-coded memory pressure badge (`正常` / `警告` / `危急`), a stacked bar chart, and six detailed metrics: App, Wired, Compressed, Cached, Free, and Swap.
-- **Per-app & per-process ranking**: Shows the top 5 / 8 / 12 memory consumers using actual `ri_phys_footprint`. In app-grouped mode (default), helper processes (e.g., browser or Electron helpers) are aggregated under their outermost `.app` bundle with an `×N` badge and app icon.
-- **Native frosted-glass desktop card**: Uses `NSVisualEffectView` (`.hudWindow`) on the desktop layer, joins all Spaces, has no Dock icon (`LSUIElement`), and supports drag-to-reposition with persistent coordinates.
-- **Lightweight & SSD-friendly**: Reads kernel memory stats exclusively via `sysctl`, `host_statistics64`, `proc_listallpids`, and `proc_pid_rusage`. Zero directory scanning, zero background disk writes.
-- **Customizable at runtime**: Right-click the card or click the `⋯` menu in the header to change grouping mode, item count, refresh interval, window level, position lock, and launch-at-login (`LaunchAgent`).
+- **CPU & GPU live utilization**:
+  - Side-by-side **CPU** (User / System stacked bar) and **GPU** (`Device Utilization %`, `Renderer Utilization %`, and in-use GPU memory) cards.
+  - **Expandable per-core CPU details**: Click the CPU card (or toggle from the menu) to inspect every core's live load, dynamically grouped by Apple Silicon `hw.perflevel*` topology (e.g., *Super / Performance* or *Performance / Efficiency*).
+- **Core temperature sensors**: Compact **CPU / GPU / SSD / Battery** (or **SoC** fallback on desktops) thermal pills with color-coded status (`<55°C` green, `55–75°C` orange, `≥75°C` red). Reads `AppleSMC` directly with `IOHIDEventSystemClient` fallback — no root required.
+- **Activity Monitor–accurate RAM breakdown**: Displays total, used, and percentage usage, a memory pressure badge (`正常` / `警告` / `危急`), a stacked bar chart, and six metrics: App, Wired, Compressed, Cached, Free, and Swap.
+- **Per-app & per-process memory ranking**: Shows the top 5 / 8 / 12 memory consumers using actual `ri_phys_footprint`. In app-grouped mode (default), helper processes (e.g., browser or Electron helpers) are aggregated under their outermost `.app` bundle with an `×N` badge and app icon.
+- **Apple Liquid Glass design & adjustable transparency**:
+  - Uses native **`NSGlassEffectView`** (`.clear` / `.regular`) on macOS 26+ and a rounded **`maskImage`-clipped `NSVisualEffectView`** on macOS 14–15.
+  - Zero faint rectangular backing shadow (`hasShadow = false`) — clean floating rounded glass card over any wallpaper.
+  - Adjust transparency from `5%` to `85%` (default `22%`) via 5 menu presets or the inline live slider (`◐` button).
+- **Smooth drag & lightweight footprint**: Drag anywhere on the card (automatically yielding to the opacity slider when adjusting), stays on the desktop layer across all Spaces with no Dock icon (`LSUIElement`), zero disk scanning, and zero network access.
 
 ## Requirements
 
-- macOS 14.0 (Sonoma) or later
+- macOS 14.0 (Sonoma) or later (native `NSGlassEffectView` Liquid Glass on macOS 26+)
 - Xcode Command Line Tools (`xcode-select --install`) for building from source
 
 ## Quick Start
@@ -44,10 +52,13 @@ make uninstall
 
 ## Controls & Customization
 
-Right-click anywhere on the widget card or click the top-right `⋯` button:
+Right-click anywhere on the widget card or click the top-right `⋯` button (click `◐` for quick transparency slider):
 
 | Option | Values | Default |
 | --- | --- | --- |
+| CPU per-core details | Click CPU card / Menu toggle | Collapsed |
+| Temperature sensors | Show / Hide | Shown |
+| Glass transparency | Presets (`10%`, `22%`, `38%`, `55%`, `75%`) & live slider (`5%–85%`) | `22%` |
 | Grouping mode | Group by app / Per process | Group by app |
 | Top items | 5 / 8 / 12 | 8 |
 | Refresh interval | 2s / 3s / 5s / 10s | 3s |
@@ -58,18 +69,23 @@ Right-click anywhere on the widget card or click the top-right `⋯` button:
 
 ## How It Works
 
-RAMWidget collects memory metrics directly from macOS kernel APIs on a background utility queue:
+All metrics are sampled directly from read-only macOS kernel & hardware APIs on a background utility queue:
 
 | Metric | API |
 | --- | --- |
+| CPU total & per-core usage | `host_processor_info` (`PROCESSOR_CPU_LOAD_INFO`) |
+| CPU core cluster topology | `sysctl` (`hw.perflevel*.name`, `hw.perflevel*.logicalcpu`) |
+| GPU utilization & memory | IOKit `IOAccelerator` (`PerformanceStatistics`) |
+| Core temperatures | `AppleSMC` (`IOConnectCallStructMethod`) + `IOHIDEventSystemClient` fallback |
 | Total physical RAM | `sysctl` (`CTL_HW`, `HW_MEMSIZE`) |
 | App / Wired / Compressed / Cached / Free | `host_statistics64` (`HOST_VM_INFO64`) |
 | Swap usage | `sysctlbyname("vm.swapusage")` |
 | Memory pressure | `sysctlbyname("kern.memorystatus_vm_pressure_level")` |
 | Per-process footprint | `proc_listallpids` + `proc_pid_rusage` (`RUSAGE_INFO_V4`) |
 | App bundle grouping & icon | `proc_pidpath` + `NSWorkspace.shared.icon(forFile:)` |
+| Glass backdrop | `NSGlassEffectView` (macOS 26+) / `NSVisualEffectView` + `maskImage` (macOS 14–15) |
 
-Formula alignment with macOS Activity Monitor:
+Memory formula alignment with macOS Activity Monitor:
 - `App = (internal_page_count - purgeable_count) × pageSize`
 - `Wired = wire_count × pageSize`
 - `Compressed = compressor_page_count × pageSize`
@@ -83,16 +99,16 @@ Note: Without root privileges, `proc_pid_rusage` only reports memory footprints 
 
 - **No network access**: RAMWidget makes zero network requests and collects no telemetry.
 - **No disk scanning**: Never traverses user directories or writes cache files.
-- **Local preferences only**: Stores layout/display settings in `UserDefaults` and, only when toggled on, writes a `LaunchAgent` plist at `~/Library/LaunchAgents/io.github.chemwzd.ram-widget.plist`.
+- **Local preferences only**: Stores layout, display, and opacity settings in `UserDefaults`; writes a `LaunchAgent` plist at `~/Library/LaunchAgents/io.github.chemwzd.ram-widget.plist` only when launch-at-login is toggled on.
 - **Ad-hoc signed**: Built and signed locally (`codesign --sign -`). No special TCC permissions required.
 
-## Regenerating the Preview Image
+## Regenerating the Preview Images
 
 ```bash
 make preview
 ```
 
-This builds the app and invokes `RAMWidget --render-preview assets/preview.png` to render the widget with anonymized sample data.
+This builds the app and renders both `assets/preview.png` (`--render-preview`) and `assets/preview-expanded.png` (`--render-preview-expanded`) with anonymized sample data.
 
 ## License
 
