@@ -20,6 +20,7 @@ if [[ "${1:-}" == "--install" ]]; then
 fi
 
 echo "==> Building ${APP_NAME}..."
+COMMIT_SHA="${RAMWIDGET_COMMIT:-$(git -C "${ROOT_DIR}" rev-parse HEAD 2>/dev/null || echo "")}"
 mkdir -p "${STAGE_BUNDLE}/Contents/MacOS" "${STAGE_BUNDLE}/Contents/Resources"
 
 cat > "${STAGE_BUNDLE}/Contents/Info.plist" << EOF
@@ -38,9 +39,11 @@ cat > "${STAGE_BUNDLE}/Contents/Info.plist" << EOF
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.1.0</string>
+    <string>1.2.0</string>
     <key>CFBundleVersion</key>
-    <string>2</string>
+    <string>3</string>
+    <key>RAMWidgetCommit</key>
+    <string>${COMMIT_SHA}</string>
     <key>LSUIElement</key>
     <true/>
     <key>LSMinimumSystemVersion</key>

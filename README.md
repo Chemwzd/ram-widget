@@ -2,7 +2,7 @@
 
 [![macOS](https://img.shields.io/badge/macOS-14%2B-000000?logo=apple&logoColor=white)](https://www.apple.com/macos/)
 [![Swift](https://img.shields.io/badge/Swift-5-F05138?logo=swift&logoColor=white)](https://www.swift.org/)
-[![Version](https://img.shields.io/badge/version-1.1.0-brightgreen.svg)](https://github.com/Chemwzd/ram-widget)
+[![Version](https://img.shields.io/badge/version-1.2.0-brightgreen.svg)](https://github.com/Chemwzd/ram-widget)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 Lightweight native macOS Liquid Glass desktop widget for live **CPU & GPU utilization** (with expandable per-core details), **core temperatures**, **Activity Monitor–accurate RAM breakdown**, and **per-app memory ranking** — built with Swift, SwiftUI, and AppKit, with zero external dependencies and zero disk scanning.
@@ -28,7 +28,8 @@ Lightweight native macOS Liquid Glass desktop widget for live **CPU & GPU utiliz
   - Uses native **`NSGlassEffectView`** (`.clear` / `.regular`) on macOS 26+ and a rounded **`maskImage`-clipped `NSVisualEffectView`** on macOS 14–15.
   - Zero faint rectangular backing shadow (`hasShadow = false`) — clean floating rounded glass card over any wallpaper.
   - Adjust transparency from `5%` to `85%` (default `22%`) via 5 menu presets or the inline live slider (`◐` button).
-- **Smooth drag & lightweight footprint**: Drag anywhere on the card (automatically yielding to the opacity slider when adjusting), stays on the desktop layer across all Spaces with no Dock icon (`LSUIElement`), zero disk scanning, and zero network access.
+- **One-click in-app update**: Click the `↻` button in the top bar (or menu → *Update to latest*) to check the latest `main` commit on GitHub, download the source tarball on demand, build & ad-hoc sign in a temporary directory, atomically swap the app bundle with rollback protection, and restart cleanly.
+- **Smooth drag & lightweight footprint**: Drag anywhere on the card (automatically yielding to the opacity slider when adjusting), stays on the desktop layer across all Spaces with no Dock icon (`LSUIElement`), zero disk scanning, and zero background network access.
 
 ## Requirements
 
@@ -65,7 +66,7 @@ Right-click anywhere on the widget card or click the top-right `⋯` button (cli
 | Window level | Desktop layer / Always on top | Desktop layer |
 | Lock position | Unlocked (draggable) / Locked | Unlocked |
 | Launch at login | Enabled / Disabled (`LaunchAgent`) | Disabled |
-| Utilities | Open Activity Monitor, Refresh now, Quit | — |
+| Utilities | Check & install latest update (`↻`), Open Activity Monitor, Refresh now, Quit | — |
 
 ## How It Works
 
@@ -97,7 +98,7 @@ Note: Without root privileges, `proc_pid_rusage` only reports memory footprints 
 
 ## Privacy & Permissions
 
-- **No network access**: RAMWidget makes zero network requests and collects no telemetry.
+- **On-demand network only**: RAMWidget makes zero background network requests and collects no telemetry. Network access occurs **only** when you click the `↻` Update button (querying `api.github.com` and downloading the source tarball from `codeload.github.com`).
 - **No disk scanning**: Never traverses user directories or writes cache files.
 - **Local preferences only**: Stores layout, display, and opacity settings in `UserDefaults`; writes a `LaunchAgent` plist at `~/Library/LaunchAgents/io.github.chemwzd.ram-widget.plist` only when launch-at-login is toggled on.
 - **Ad-hoc signed**: Built and signed locally (`codesign --sign -`). No special TCC permissions required.

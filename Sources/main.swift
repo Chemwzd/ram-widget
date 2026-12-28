@@ -1151,6 +1151,325 @@ enum LaunchAgentManager {
     }
 }
 
+// MARK: - Self-Updater (On-Demand GitHub Update)
+
+enum UpdateState: Equatable {
+    case idle
+    case checking
+    case downloading(String)
+    case building(String)
+    case restarting
+    case upToDate(version: String, shortSHA: String)
+    case failed(String)
+
+    var isBusy: Bool {
+        switch self {
+        case .checking, .downloading, .building, .restarting:
+            return true
+        case .idle, .upToDate, .failed:
+            return false
+        }
+    }
+
+    var statusText: String {
+        switch self {
+        case .idle: return ""
+        case .checking: return "正在检查更新…"
+        case .downloading(let sha): return "正在下载源码 (\(sha))…"
+        case .building(let sha): return "正在编译签名 (\(sha))…"
+        case .restarting: return "更新完成，正在重启…"
+        case .upToDate(let version, let sha): return "已是最新 v\(version) (\(sha))"
+        case .failed(let msg): return msg
+        }
+    }
+}
+
+final class AppUpdater {
+    static let repoOwner = "Chemwzd"
+    static let repoName = "ram-widget"
+    static let branch = "main"
+
+    static var currentVersion: String {
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.2.0"
+    }
+
+    static var currentCommit: String {
+        (Bundle.main.infoDictionary?["RAMWidgetCommit"] as? String ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private let queue = DispatchQueue(label: "io.github.chemwzd.ram-widget.updater", qos: .userInitiated)
+
+    private struct GitHubCommitResponse: Decodable {
+        let sha: String
+    }
+
+    private static func isValidSHA(_ sha: String) -> Bool {
+        guard sha.count == 40 else { return false }
+        return sha.utf8.allSatisfy { b in
+            (b >= 48 && b <= 57) || (b >= 65 && b <= 70) || (b >= 97 && b <= 102)
+        }
+    }
+
+    @discardableResult
+    private static func runTool(
+        _ path: String,
+        arguments: [String],
+        currentDirectory: URL? = nil,
+        environment: [String: String]? = nil
+    ) -> (status: Int32, stderr: String) {
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: path)
+        task.arguments = arguments
+        if let dir = currentDirectory {
+            task.currentDirectoryURL = dir
+        }
+        if let env = environment {
+            task.environment = env
+        }
+        let errPipe = Pipe()
+        task.standardOutput = Pipe()
+        task.standardError = errPipe
+        do {
+            try task.run()
+            let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+            task.waitUntilExit()
+            let errText = String(data: errData, encoding: .utf8)?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return (task.terminationStatus, errText)
+        } catch {
+            return (-1, error.localizedDescription)
+        }
+    }
+
+    private static func fetchDataSync(from url: URL, timeout: TimeInterval, headers: [String: String] = [:]) -> (data: Data?, status: Int, error: String?) {
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
+        for (k, v) in headers {
+            request.setValue(v, forHTTPHeaderField: k)
+        }
+        let semaphore = DispatchSemaphore(value: 0)
+        var outData: Data?
+        var outStatus = 0
+        var outError: String?
+        let task = URLSession.shared.dataTask(with: request) { data, response, error in
+            if let error = error {
+                outError = error.localizedDescription
+            } else if let http = response as? HTTPURLResponse {
+                outStatus = http.statusCode
+                outData = data
+            } else {
+                outError = "无效的服务器响应"
+            }
+            semaphore.signal()
+        }
+        task.resume()
+        _ = semaphore.wait(timeout: .now() + timeout + 5)
+        return (outData, outStatus, outError)
+    }
+
+    private func emit(_ state: UpdateState, to onState: @escaping (UpdateState) -> Void) {
+        DispatchQueue.main.async {
+            onState(state)
+        }
+    }
+
+    func checkAndUpdate(force: Bool, onState: @escaping (UpdateState) -> Void) {
+        queue.async { [weak self] in
+            guard let self = self else { return }
+            self.emit(.checking, to: onState)
+
+            guard let apiURL = URL(string: "https://api.github.com/repos/\(Self.repoOwner)/\(Self.repoName)/commits/\(Self.branch)") else {
+                self.emit(.failed("更新地址无效"), to: onState)
+                return
+            }
+
+            let metaRes = Self.fetchDataSync(
+                from: apiURL,
+                timeout: 15,
+                headers: [
+                    "Accept": "application/vnd.github+json",
+                    "User-Agent": "RAMWidget/\(Self.currentVersion)",
+                ]
+            )
+            if let err = metaRes.error {
+                self.emit(.failed("检查更新失败：\(err)"), to: onState)
+                return
+            }
+            guard metaRes.status == 200, let metaData = metaRes.data,
+                  let decoded = try? JSONDecoder().decode(GitHubCommitResponse.self, from: metaData),
+                  Self.isValidSHA(decoded.sha) else {
+                self.emit(.failed("获取最新版本失败 (HTTP \(metaRes.status))"), to: onState)
+                return
+            }
+
+            let latestSHA = decoded.sha.lowercased()
+            let shortSHA = String(latestSHA.prefix(7))
+            let currentSHA = Self.currentCommit.lowercased()
+
+            if !force && !currentSHA.isEmpty && (latestSHA.hasPrefix(currentSHA) || currentSHA.hasPrefix(latestSHA)) {
+                self.emit(.upToDate(version: Self.currentVersion, shortSHA: shortSHA), to: onState)
+                return
+            }
+
+            let cltCheck = Self.runTool("/usr/bin/xcode-select", arguments: ["-p"])
+            guard cltCheck.status == 0 else {
+                self.emit(.failed("需先安装 Xcode Command Line Tools"), to: onState)
+                return
+            }
+
+            self.emit(.downloading(shortSHA), to: onState)
+
+            let fm = FileManager.default
+            let tempDir = fm.temporaryDirectory.appendingPathComponent("RAMWidgetUpdate-\(UUID().uuidString)")
+            do {
+                try fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
+            } catch {
+                self.emit(.failed("创建临时目录失败"), to: onState)
+                return
+            }
+            defer {
+                try? fm.removeItem(at: tempDir)
+            }
+
+            guard let tarballURL = URL(string: "https://codeload.github.com/\(Self.repoOwner)/\(Self.repoName)/tar.gz/\(latestSHA)") else {
+                self.emit(.failed("下载地址无效"), to: onState)
+                return
+            }
+
+            let tarRes = Self.fetchDataSync(
+                from: tarballURL,
+                timeout: 60,
+                headers: ["User-Agent": "RAMWidget/\(Self.currentVersion)"]
+            )
+            if let err = tarRes.error {
+                self.emit(.failed("下载失败：\(err)"), to: onState)
+                return
+            }
+            guard tarRes.status == 200, let tarData = tarRes.data, !tarData.isEmpty else {
+                self.emit(.failed("下载源码失败 (HTTP \(tarRes.status))"), to: onState)
+                return
+            }
+
+            let tarPath = tempDir.appendingPathComponent("source.tar.gz")
+            do {
+                try tarData.write(to: tarPath, options: .atomic)
+            } catch {
+                self.emit(.failed("写入源码包失败"), to: onState)
+                return
+            }
+
+            self.emit(.building(shortSHA), to: onState)
+
+            let untarRes = Self.runTool("/usr/bin/tar", arguments: ["-xzf", tarPath.path, "-C", tempDir.path])
+            guard untarRes.status == 0 else {
+                self.emit(.failed("解压源码失败"), to: onState)
+                return
+            }
+
+            let entries = (try? fm.contentsOfDirectory(at: tempDir, includingPropertiesForKeys: [.isDirectoryKey], options: .skipsHiddenFiles)) ?? []
+            guard let sourceDir = entries.first(where: { url in
+                fm.fileExists(atPath: url.appendingPathComponent("scripts/build.sh").path) &&
+                fm.fileExists(atPath: url.appendingPathComponent("Sources/main.swift").path)
+            }) else {
+                self.emit(.failed("源码包结构异常"), to: onState)
+                return
+            }
+
+            let buildEnv: [String: String] = [
+                "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+                "HOME": NSHomeDirectory(),
+                "RAMWIDGET_COMMIT": latestSHA,
+            ]
+            let buildRes = Self.runTool(
+                "/bin/bash",
+                arguments: ["scripts/build.sh"],
+                currentDirectory: sourceDir,
+                environment: buildEnv
+            )
+            guard buildRes.status == 0 else {
+                self.emit(.failed("编译失败，已保留当前版本"), to: onState)
+                return
+            }
+
+            let builtBundle = sourceDir.appendingPathComponent("build/RAMWidget.app")
+            guard fm.fileExists(atPath: builtBundle.path),
+                  Self.runTool("/usr/bin/codesign", arguments: ["--verify", "--strict", builtBundle.path]).status == 0 else {
+                self.emit(.failed("编译产物校验失败"), to: onState)
+                return
+            }
+
+            let targetBundle: URL
+            if Bundle.main.bundleURL.pathExtension == "app" {
+                targetBundle = Bundle.main.bundleURL
+            } else {
+                targetBundle = fm.homeDirectoryForCurrentUser.appendingPathComponent("Applications/RAMWidget.app")
+            }
+
+            let parentDir = targetBundle.deletingLastPathComponent()
+            try? fm.createDirectory(at: parentDir, withIntermediateDirectories: true)
+
+            let stagedTarget = parentDir.appendingPathComponent("\(targetBundle.lastPathComponent).new")
+            let backupTarget = parentDir.appendingPathComponent("\(targetBundle.lastPathComponent).bak")
+            try? fm.removeItem(at: stagedTarget)
+            try? fm.removeItem(at: backupTarget)
+
+            let copyRes = Self.runTool("/usr/bin/ditto", arguments: ["--norsrc", builtBundle.path, stagedTarget.path])
+            guard copyRes.status == 0 else {
+                try? fm.removeItem(at: stagedTarget)
+                self.emit(.failed("复制新版本失败"), to: onState)
+                return
+            }
+
+            _ = Self.runTool("/usr/bin/xattr", arguments: ["-cr", stagedTarget.path])
+            let signRes = Self.runTool("/usr/bin/codesign", arguments: ["--force", "--sign", "-", stagedTarget.path])
+            let verifyRes = Self.runTool("/usr/bin/codesign", arguments: ["--verify", "--strict", stagedTarget.path])
+            guard signRes.status == 0, verifyRes.status == 0 else {
+                try? fm.removeItem(at: stagedTarget)
+                self.emit(.failed("签名校验失败，已保留当前版本"), to: onState)
+                return
+            }
+
+            let hadExisting = fm.fileExists(atPath: targetBundle.path)
+            do {
+                if hadExisting {
+                    try fm.moveItem(at: targetBundle, to: backupTarget)
+                }
+                try fm.moveItem(at: stagedTarget, to: targetBundle)
+            } catch {
+                if hadExisting && !fm.fileExists(atPath: targetBundle.path) && fm.fileExists(atPath: backupTarget.path) {
+                    try? fm.moveItem(at: backupTarget, to: targetBundle)
+                }
+                try? fm.removeItem(at: stagedTarget)
+                self.emit(.failed("替换应用失败，已回滚"), to: onState)
+                return
+            }
+            try? fm.removeItem(at: backupTarget)
+
+            self.emit(.restarting, to: onState)
+            Thread.sleep(forTimeInterval: 0.35)
+
+            let serviceTarget = "gui/\(getuid())/\(LaunchAgentManager.label)"
+            let agentCheck = Self.runTool("/bin/launchctl", arguments: ["print", serviceTarget])
+            if agentCheck.status == 0 {
+                let kickRes = Self.runTool("/bin/launchctl", arguments: ["kickstart", "-k", serviceTarget])
+                if kickRes.status == 0 {
+                    return
+                }
+            }
+
+            DispatchQueue.main.async {
+                let config = NSWorkspace.OpenConfiguration()
+                config.createsNewApplicationInstance = true
+                NSWorkspace.shared.openApplication(at: targetBundle, configuration: config) { _, _ in
+                    DispatchQueue.main.async {
+                        NSApp.terminate(nil)
+                    }
+                }
+            }
+        }
+    }
+}
+
 // MARK: - ViewModel
 
 final class RAMMonitorViewModel: ObservableObject {
@@ -1246,6 +1565,12 @@ final class RAMMonitorViewModel: ObservableObject {
             onLayoutConfigChanged?()
         }
     }
+    @Published var updateState: UpdateState = .idle {
+        didSet {
+            guard !isPreview else { return }
+            onLayoutConfigChanged?()
+        }
+    }
     @Published var launchAtLogin: Bool
 
     var onWindowConfigChanged: (() -> Void)?
@@ -1255,6 +1580,8 @@ final class RAMMonitorViewModel: ObservableObject {
     let isPreview: Bool
     private let defaults = UserDefaults.standard
     private let sampler: RAMSampler?
+    private let updater = AppUpdater()
+    private var dismissUpdateWorkItem: DispatchWorkItem?
     private let queue = DispatchQueue(label: "io.github.chemwzd.ram-widget.sampler", qos: .utility)
     private var timer: Timer?
     private var iconCache: [String: NSImage] = [:]
@@ -1376,6 +1703,38 @@ final class RAMMonitorViewModel: ObservableObject {
         try? task.run()
     }
 
+    func triggerUpdate(force: Bool = false) {
+        guard !isPreview, !updateState.isBusy else { return }
+        dismissUpdateWorkItem?.cancel()
+        dismissUpdateWorkItem = nil
+        updater.checkAndUpdate(force: force) { [weak self] state in
+            guard let self = self else { return }
+            withAnimation(.easeInOut(duration: 0.18)) {
+                self.updateState = state
+            }
+            if case .upToDate = state {
+                let work = DispatchWorkItem { [weak self] in
+                    guard let self = self else { return }
+                    if case .upToDate = self.updateState {
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            self.updateState = .idle
+                        }
+                    }
+                }
+                self.dismissUpdateWorkItem = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + 5.0, execute: work)
+            }
+        }
+    }
+
+    func dismissUpdateBanner() {
+        dismissUpdateWorkItem?.cancel()
+        dismissUpdateWorkItem = nil
+        withAnimation(.easeInOut(duration: 0.18)) {
+            updateState = .idle
+        }
+    }
+
     func restartTimer() {
         timer?.invalidate()
         guard !isPreview else { return }
@@ -1414,6 +1773,9 @@ final class RAMMonitorViewModel: ObservableObject {
         if showGlassSlider {
             h += 38
         }
+        if updateState != .idle {
+            h += 34
+        }
         if cpuExpanded {
             let clusters = snapshot.cpu.clusters
             if !clusters.isEmpty {
@@ -1448,6 +1810,10 @@ struct RAMWidgetView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
             topBarView
+
+            if viewModel.updateState != .idle {
+                updateBannerView
+            }
 
             if viewModel.showGlassSlider {
                 glassSliderBarView
@@ -1526,6 +1892,24 @@ struct RAMWidgetView: View {
             Spacer(minLength: 4)
 
             if !viewModel.isPreview {
+                if viewModel.updateState.isBusy {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .scaleEffect(0.65)
+                        .frame(width: 18, height: 18)
+                } else {
+                    Button {
+                        viewModel.triggerUpdate(force: false)
+                    } label: {
+                        Image(systemName: "arrow.triangle.2.circlepath")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 18, height: 18)
+                    }
+                    .buttonStyle(.plain)
+                    .help("一键更新到最新版 (v\(AppUpdater.currentVersion))")
+                }
+
                 Button {
                     withAnimation(.easeInOut(duration: 0.18)) {
                         viewModel.showGlassSlider.toggle()
@@ -1550,6 +1934,9 @@ struct RAMWidgetView: View {
                 .menuIndicator(.hidden)
                 .fixedSize()
             } else {
+                Image(systemName: "arrow.triangle.2.circlepath")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.secondary)
                 Image(systemName: "circle.lefthalf.filled")
                     .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(.secondary)
@@ -1559,6 +1946,77 @@ struct RAMWidgetView: View {
                     .fixedSize()
             }
         }
+    }
+
+    private var updateBannerView: some View {
+        HStack(spacing: 6) {
+            switch viewModel.updateState {
+            case .checking, .downloading, .building, .restarting:
+                ProgressView()
+                    .controlSize(.mini)
+                    .scaleEffect(0.7)
+                    .frame(width: 12, height: 12)
+                Text(viewModel.updateState.statusText)
+                    .font(.system(size: 10, weight: .medium))
+                    .lineLimit(1)
+                Spacer(minLength: 2)
+
+            case .upToDate(let version, let shortSHA):
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.green)
+                Text("已是最新 v\(version) (\(shortSHA))")
+                    .font(.system(size: 10, weight: .medium))
+                    .lineLimit(1)
+                Spacer(minLength: 2)
+                Button("重装") {
+                    viewModel.triggerUpdate(force: true)
+                }
+                .font(.system(size: 9.5, weight: .medium))
+                .buttonStyle(.plain)
+                .padding(.horizontal, 5.5)
+                .padding(.vertical, 1.5)
+                .background(Capsule().fill(Color.white.opacity(0.14)))
+                Button {
+                    viewModel.dismissUpdateBanner()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+
+            case .failed(let msg):
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.orange)
+                Text(msg)
+                    .font(.system(size: 9.5, weight: .medium))
+                    .lineLimit(2)
+                Spacer(minLength: 2)
+                Button {
+                    viewModel.dismissUpdateBanner()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+
+            case .idle:
+                EmptyView()
+            }
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 5)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color.white.opacity(0.08))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .stroke(Color.white.opacity(0.14), lineWidth: 0.5)
+                )
+        )
     }
 
     private var glassSliderBarView: some View {
@@ -2061,6 +2519,11 @@ struct RAMWidgetView: View {
         }
 
         Divider()
+
+        Button(viewModel.updateState.isBusy ? viewModel.updateState.statusText : "一键更新到最新版 (v\(AppUpdater.currentVersion))") {
+            viewModel.triggerUpdate(force: false)
+        }
+        .disabled(viewModel.updateState.isBusy)
 
         Button("打开活动监视器") {
             viewModel.openActivityMonitor()
