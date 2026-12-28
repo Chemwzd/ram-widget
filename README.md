@@ -2,7 +2,7 @@
 
 [![macOS](https://img.shields.io/badge/macOS-14%2B-000000?logo=apple&logoColor=white)](https://www.apple.com/macos/)
 [![Swift](https://img.shields.io/badge/Swift-5-F05138?logo=swift&logoColor=white)](https://www.swift.org/)
-[![Version](https://img.shields.io/badge/version-1.2.2-brightgreen.svg)](https://github.com/Chemwzd/ram-widget)
+[![Version](https://img.shields.io/badge/version-1.2.3-brightgreen.svg)](https://github.com/Chemwzd/ram-widget)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 Lightweight native macOS Liquid Glass desktop widget for live **CPU & GPU utilization** (with expandable per-core details), **core temperatures**, **Activity Monitor–accurate RAM breakdown**, and **per-app memory ranking** — built with Swift, SwiftUI, and AppKit, with zero external dependencies and zero disk scanning.
@@ -63,7 +63,7 @@ Right-click anywhere on the widget card or click the top-right `⋯` button (cli
 | Grouping mode | Group by app / Per process | Group by app |
 | Top items | 5 / 8 / 12 | 8 |
 | Refresh interval | 2s / 3s / 5s / 10s | 3s |
-| Window level | Desktop layer / Always on top | Desktop layer |
+| Window level | Current desktop (flicker-free) / All desktops / Always on top | Current desktop |
 | Lock position | Unlocked (draggable) / Locked | Unlocked |
 | Launch at login | Enabled / Disabled (`LaunchAgent`) | Disabled |
 | Utilities | Check & install latest update (`↻`), Open Activity Monitor, Refresh now, Quit | — |

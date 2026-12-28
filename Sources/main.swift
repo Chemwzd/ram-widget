@@ -1519,6 +1519,7 @@ final class RAMMonitorViewModel: ObservableObject {
         static let topCount = "topCount"
         static let refreshInterval = "refreshInterval"
         static let alwaysOnTop = "alwaysOnTop"
+        static let joinAllDesktopSpaces = "joinAllDesktopSpaces"
         static let positionLocked = "positionLocked"
         static let cpuExpanded = "cpuExpanded"
         static let showTemperatures = "showTemperatures"
@@ -1563,6 +1564,13 @@ final class RAMMonitorViewModel: ObservableObject {
         didSet {
             guard !isPreview else { return }
             defaults.set(alwaysOnTop, forKey: PrefKey.alwaysOnTop)
+            onWindowConfigChanged?()
+        }
+    }
+    @Published var joinAllDesktopSpaces: Bool {
+        didSet {
+            guard !isPreview else { return }
+            defaults.set(joinAllDesktopSpaces, forKey: PrefKey.joinAllDesktopSpaces)
             onWindowConfigChanged?()
         }
     }
@@ -1645,6 +1653,7 @@ final class RAMMonitorViewModel: ObservableObject {
             self.topCount = previewSnapshot.topItems.count
             self.refreshInterval = 3.0
             self.alwaysOnTop = false
+            self.joinAllDesktopSpaces = false
             self.positionLocked = false
             self.cpuExpanded = previewCPUExpanded
             self.showTemperatures = !previewSnapshot.temperatures.isEmpty
@@ -1672,6 +1681,7 @@ final class RAMMonitorViewModel: ObservableObject {
         self.refreshInterval = [2.0, 3.0, 5.0, 10.0].contains(savedInterval) ? savedInterval : 3.0
 
         self.alwaysOnTop = defaults.bool(forKey: PrefKey.alwaysOnTop)
+        self.joinAllDesktopSpaces = defaults.bool(forKey: PrefKey.joinAllDesktopSpaces)
         self.positionLocked = defaults.bool(forKey: PrefKey.positionLocked)
         self.cpuExpanded = defaults.bool(forKey: PrefKey.cpuExpanded)
 
@@ -2571,8 +2581,15 @@ struct RAMWidgetView: View {
         Menu("窗口层级") {
             Button {
                 viewModel.alwaysOnTop = false
+                viewModel.joinAllDesktopSpaces = false
             } label: {
-                Text(!viewModel.alwaysOnTop ? "✓ 固定桌面层" : "固定桌面层")
+                Text(!viewModel.alwaysOnTop && !viewModel.joinAllDesktopSpaces ? "✓ 固定在当前桌面（防切屏闪烁）" : "固定在当前桌面（防切屏闪烁）")
+            }
+            Button {
+                viewModel.alwaysOnTop = false
+                viewModel.joinAllDesktopSpaces = true
+            } label: {
+                Text(!viewModel.alwaysOnTop && viewModel.joinAllDesktopSpaces ? "✓ 跨所有桌面显示" : "跨所有桌面显示")
             }
             Button {
                 viewModel.alwaysOnTop = true
@@ -2900,6 +2917,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         panel.backgroundColor = .clear
         // Disable AppKit rectangular window shadow and panel deactivate/show animations
         panel.hasShadow = false
+        panel.isFloatingPanel = false
         panel.hidesOnDeactivate = false
         panel.animationBehavior = .none
         panel.delegate = self
@@ -2983,13 +3001,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func applyWindowConfig() {
         let desktopLevel = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
-        panel.level = viewModel.alwaysOnTop ? .floating : desktopLevel
-        // Keep desktop-layer widget mapped behind full-screen Spaces so switching back to Desktop never flashes.
-        // Omit .fullScreenAuxiliary in floating mode so it does not cover full-screen apps/video.
         if viewModel.alwaysOnTop {
+            panel.level = .floating
+            panel.isFloatingPanel = true
+            panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+        } else if viewModel.joinAllDesktopSpaces {
+            panel.level = desktopLevel
+            panel.isFloatingPanel = false
             panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
         } else {
-            panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+            // Default: anchor strictly to the current Desktop Space (matching native macOS Desktop Widgets).
+            // WindowServer bakes single-space windows into the Space's sliding layer, eliminating the
+            // detach/re-appear flash when swiping back from full-screen apps.
+            panel.level = desktopLevel
+            panel.isFloatingPanel = false
+            panel.collectionBehavior = [.stationary, .ignoresCycle]
         }
         panel.isPositionLocked = viewModel.positionLocked
         panel.isMovable = !viewModel.positionLocked
