@@ -2,7 +2,7 @@
 
 [![macOS](https://img.shields.io/badge/macOS-14%2B-000000?logo=apple&logoColor=white)](https://www.apple.com/macos/)
 [![Swift](https://img.shields.io/badge/Swift-5-F05138?logo=swift&logoColor=white)](https://www.swift.org/)
-[![Version](https://img.shields.io/badge/version-1.2.4-brightgreen.svg)](https://github.com/Chemwzd/ram-widget)
+[![Version](https://img.shields.io/badge/version-1.3.0-brightgreen.svg)](https://github.com/Chemwzd/ram-widget)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 轻量级原生 macOS 液态玻璃桌面监控小组件，实时显示 **CPU / GPU 使用率**（支持展开每颗核心负载）、**核心温度传感**、与「活动监视器」口径一致的 **RAM 分项明细** 与 **按应用聚合的占用排行**。基于 Swift / SwiftUI / AppKit 构建，零第三方依赖，零扫盘。
@@ -10,8 +10,8 @@
 [English](README.md) | **简体中文**
 
 <p align="center">
-  <img src="assets/preview.png" alt="RAMWidget 折叠态预览" width="380" />
-  <img src="assets/preview-expanded.png" alt="RAMWidget CPU 核心展开态预览" width="380" />
+  <img src="assets/preview-zh.png" alt="RAMWidget 折叠态预览" width="380" />
+  <img src="assets/preview-expanded-zh.png" alt="RAMWidget CPU 核心展开态预览" width="380" />
 </p>
 
 > *说明：两张预览图均由应用自身的 SwiftUI 视图使用脱敏示例数据直接渲染生成（`make preview`）。*
@@ -22,12 +22,14 @@
   - 并排展示 **CPU**（用户 / 系统堆叠条）与 **GPU**（设备占用率、渲染占比及显存使用量）玻璃卡片。
   - **点击 CPU 卡片展开每颗核心细节**：按 Apple Silicon `hw.perflevel*` 拓扑自动分组（例如 *Super / Performance* 或 *Performance / Efficiency*），显示单核实时负载与色彩进度条。
 - **核心温度传感模块**：紧凑的 **CPU / GPU / SSD / 电池**（台式机型自动回退显示 **SoC**）温度胶囊条，按温度自动变色（`<55°C` 绿、`55–75°C` 橙、`≥75°C` 红）。直读 `AppleSMC` 并以 `IOHIDEventSystemClient` 兜底，无需 root 权限。
+- **硬盘空间占用率**：新增紧凑 **硬盘** 卡片，按 macOS 访达十进制口径（`GB`/`TB`）显示占用百分比、已用与可用余额，按占用率自动变色（`<75%` 靛蓝、`75–90%` 橙、`≥90%` 红）。只读卷元数据并 15 秒缓存刷新，零扫盘。
 - **与「活动监视器」口径一致的内存明细**：显示总容量、已用容量及占比、内存压力徽章（正常 / 警告 / 危急）、堆叠进度条，以及应用 / 联动 / 压缩 / 缓存 / 可用 / 交换六项细目。
 - **按应用 / 按进程占用排行**：支持显示前 5 / 8 / 12 项，采用内核真实的 `ri_phys_footprint`。默认按最外层 `.app` 应用包聚合辅助进程（如浏览器或 Electron 子进程），显示应用图标与 `×N` 进程数徽章。
 - **苹果 Liquid Glass 玻璃风格与透明度调节**：
   - macOS 26+ 使用原生 **`NSGlassEffectView`**（`.clear`）；macOS 14–15 使用带 `maskImage` 圆角遮罩的 **`NSVisualEffectView`**，同时适配浅色与深色模式。
   - 关闭矩形窗口阴影（`hasShadow = false`），彻底消除卡片底层隐约的透明方框。
   - 支持 **`0%`（完全不透明）到 `100%`（完全透明）** 的丝滑无跳变过渡调节（默认 `65%`）：提供 5 档菜单预设与右上角 **`◐`** 实时滑块条。
+- **多语言支持**：内置 **English（默认）/ 简体中文 / 日本語 / 한국어**，可在菜单 **语言 (Language)** 中即时切换并记住偏好。
 - **一键在线更新**：点击顶部栏 `↻` 按钮（或菜单 → **一键更新到最新版**），按需检查 GitHub `main` 分支最新提交、下载源码包、在临时目录编译并签名，使用带回滚保护的原子替换方式更新并自动重启。
 - **流畅拖拽与低开销**：按住卡片任意位置即可拖动（自动放行滑块控件），贴合桌面层并跨所有桌面空间显示，不占用 Dock 图标（`LSUIElement`），不扫盘、无后台联网。
 
@@ -57,8 +59,10 @@ make uninstall
 
 | 选项 | 可选值 | 默认值 |
 | --- | --- | --- |
+| 语言 (Language) | English / 简体中文 / 日本語 / 한국어 | English |
 | CPU 核心详情 | 点击 CPU 卡片 / 菜单切换 | 折叠 |
 | 温度传感 | 显示 / 隐藏 | 显示 |
+| 硬盘空间 | 显示 / 隐藏 | 显示 |
 | 玻璃透明度 | 5 档预设（`0%`、`30%`、`65%`、`85%`、`100%`）与实时滑块（`0%` 不透明 → `100%` 全透明） | `65%` |
 | 聚合模式 | 按应用合并 / 按进程显示 | 按应用合并 |
 | 显示数量 | 前 5 / 8 / 12 项 | 前 8 项 |
@@ -78,6 +82,7 @@ make uninstall
 | CPU 核心群组拓扑 | `sysctl`（`hw.perflevel*.name`、`hw.perflevel*.logicalcpu`） |
 | GPU 使用率与显存 | IOKit `IOAccelerator`（`PerformanceStatistics`） |
 | 核心温度 | `AppleSMC`（`IOConnectCallStructMethod`）+ `IOHIDEventSystemClient` 回退 |
+| 硬盘空间 | `URL.resourceValues`（`volumeTotalCapacity`、`volumeAvailableCapacityForImportantUsage`，15 秒缓存） |
 | 物理内存总量 | `sysctl`（`CTL_HW`、`HW_MEMSIZE`） |
 | 应用 / 联动 / 压缩 / 缓存 / 可用 | `host_statistics64`（`HOST_VM_INFO64`） |
 | 交换内存 | `sysctlbyname("vm.swapusage")` |
@@ -109,7 +114,7 @@ make uninstall
 make preview
 ```
 
-该命令会构建应用并使用脱敏示例数据生成 `assets/preview.png`（`--render-preview`）与 `assets/preview-expanded.png`（`--render-preview-expanded`）。
+该命令会构建应用并使用脱敏示例数据生成英文（`assets/preview.png`、`assets/preview-expanded.png`）与中文（`assets/preview-zh.png`、`assets/preview-expanded-zh.png`）预览图；也可直接传入 `--lang en|zh|ja|ko` 生成任意支持语言的预览图。
 
 ## 许可证
 

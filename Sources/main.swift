@@ -6,6 +6,573 @@ import IOKit
 import SwiftUI
 import UniformTypeIdentifiers
 
+// MARK: - Localization
+
+enum AppLanguage: String, CaseIterable, Identifiable {
+    case en = "en"
+    case zh = "zh"
+    case ja = "ja"
+    case ko = "ko"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .en: return "English"
+        case .zh: return "简体中文"
+        case .ja: return "日本語"
+        case .ko: return "한국어"
+        }
+    }
+}
+
+struct L10n {
+    let language: AppLanguage
+
+    // Top bar & tooltips
+    var appTitle: String {
+        switch language {
+        case .en: return "System Monitor"
+        case .zh: return "系统监控"
+        case .ja: return "システムモニター"
+        case .ko: return "시스템 모니터"
+        }
+    }
+
+    func updateTooltip(version: String) -> String {
+        switch language {
+        case .en: return "Update to latest (v\(version))"
+        case .zh: return "一键更新到最新版 (v\(version))"
+        case .ja: return "最新版に更新 (v\(version))"
+        case .ko: return "최신 버전으로 업데이트 (v\(version))"
+        }
+    }
+
+    var transparencyTooltip: String {
+        switch language {
+        case .en: return "Adjust glass transparency"
+        case .zh: return "调节玻璃透明度"
+        case .ja: return "ガラス透明度を調整"
+        case .ko: return "유리 투명도 조절"
+        }
+    }
+
+    var sliderTooltip: String {
+        switch language {
+        case .en: return "0% opaque → 100% transparent"
+        case .zh: return "0% 不透明 → 100% 全透明"
+        case .ja: return "0% 不透明 → 100% 透明"
+        case .ko: return "0% 불투명 → 100% 투명"
+        }
+    }
+
+    var transparencyLabel: String {
+        switch language {
+        case .en: return "Glass"
+        case .zh: return "透明度"
+        case .ja: return "透明度"
+        case .ko: return "투명도"
+        }
+    }
+
+    var doneButton: String {
+        switch language {
+        case .en: return "Done"
+        case .zh: return "完成"
+        case .ja: return "完了"
+        case .ko: return "완료"
+        }
+    }
+
+    // CPU & GPU
+    func cpuSubtext(userPct: Double, sysPct: Double) -> String {
+        switch language {
+        case .en: return String(format: "User %.0f%% · Sys %.0f%%", userPct, sysPct)
+        case .zh: return String(format: "用户 %.0f%% · 系统 %.0f%%", userPct, sysPct)
+        case .ja: return String(format: "ユーザ %.0f%% · システム %.0f%%", userPct, sysPct)
+        case .ko: return String(format: "사용자 %.0f%% · 시스템 %.0f%%", userPct, sysPct)
+        }
+    }
+
+    var cpuCollapseTooltip: String {
+        switch language {
+        case .en: return "Click to collapse per-core details"
+        case .zh: return "点击收起核心详情"
+        case .ja: return "クリックしてコア詳細を折りたたむ"
+        case .ko: return "클릭하여 코어 세부 정보 접기"
+        }
+    }
+
+    var cpuExpandTooltip: String {
+        switch language {
+        case .en: return "Click to expand per-core details"
+        case .zh: return "点击展开每个核心细节"
+        case .ja: return "クリックしてコア詳細を展開"
+        case .ko: return "클릭하여 코어 세부 정보 펼치기"
+        }
+    }
+
+    func clusterCores(count: Int) -> String {
+        switch language {
+        case .en: return "· \(count) cores"
+        case .zh: return "· \(count)核"
+        case .ja: return "· \(count)コア"
+        case .ko: return "· \(count)코어"
+        }
+    }
+
+    func clusterAvg(pct: Double) -> String {
+        switch language {
+        case .en: return String(format: "Avg %.0f%%", pct)
+        case .zh: return String(format: "均 %.0f%%", pct)
+        case .ja: return String(format: "平均 %.0f%%", pct)
+        case .ko: return String(format: "평균 %.0f%%", pct)
+        }
+    }
+
+    func gpuSubtextWithMem(renderPct: Double, mem: String) -> String {
+        switch language {
+        case .en: return String(format: "Render %.0f%% · Mem %@", renderPct, mem)
+        case .zh: return String(format: "渲染 %.0f%% · 显存 %@", renderPct, mem)
+        case .ja: return String(format: "描画 %.0f%% · メモリ %@", renderPct, mem)
+        case .ko: return String(format: "렌더 %.0f%% · 메모리 %@", renderPct, mem)
+        }
+    }
+
+    func gpuSubtextWithTiler(renderPct: Double, tilerPct: Double) -> String {
+        switch language {
+        case .en: return String(format: "Render %.0f%% · Tiler %.0f%%", renderPct, tilerPct)
+        case .zh: return String(format: "渲染 %.0f%% · 切片 %.0f%%", renderPct, tilerPct)
+        case .ja: return String(format: "描画 %.0f%% · タイラー %.0f%%", renderPct, tilerPct)
+        case .ko: return String(format: "렌더 %.0f%% · 타일러 %.0f%%", renderPct, tilerPct)
+        }
+    }
+
+    var unavailable: String {
+        switch language {
+        case .en: return "Unavailable"
+        case .zh: return "暂不可用"
+        case .ja: return "利用不可"
+        case .ko: return "사용 불가"
+        }
+    }
+
+    // Sensors & Disk
+    func sensorLabel(id: String, fallback: String) -> String {
+        if id == "battery" {
+            switch language {
+            case .en: return "Batt"
+            case .zh: return "电池"
+            case .ja: return "バッテリー"
+            case .ko: return "배터리"
+            }
+        }
+        return fallback
+    }
+
+    var diskTitle: String {
+        switch language {
+        case .en: return "Disk"
+        case .zh: return "硬盘"
+        case .ja: return "ディスク"
+        case .ko: return "디스크"
+        }
+    }
+
+    func diskSummary(used: String, free: String) -> String {
+        switch language {
+        case .en: return "Used \(used) · Free \(free)"
+        case .zh: return "已用 \(used) · 可用 \(free)"
+        case .ja: return "使用 \(used) · 空き \(free)"
+        case .ko: return "사용 \(used) · 여유 \(free)"
+        }
+    }
+
+    // RAM & Pressure
+    var memoryTitle: String {
+        switch language {
+        case .en: return "Memory"
+        case .zh: return "内存"
+        case .ja: return "メモリ"
+        case .ko: return "메모리"
+        }
+    }
+
+    func pressureLabel(_ level: MemoryPressureLevel) -> String {
+        switch (language, level) {
+        case (.en, .normal): return "Normal"
+        case (.en, .warning): return "Warning"
+        case (.en, .critical): return "Critical"
+        case (.zh, .normal): return "正常"
+        case (.zh, .warning): return "警告"
+        case (.zh, .critical): return "危急"
+        case (.ja, .normal): return "正常"
+        case (.ja, .warning): return "警告"
+        case (.ja, .critical): return "深刻"
+        case (.ko, .normal): return "정상"
+        case (.ko, .warning): return "경고"
+        case (.ko, .critical): return "위험"
+        }
+    }
+
+    var ramApp: String {
+        switch language {
+        case .en: return "App"
+        case .zh: return "应用"
+        case .ja: return "アプリ"
+        case .ko: return "앱"
+        }
+    }
+
+    var ramWired: String {
+        switch language {
+        case .en: return "Wired"
+        case .zh: return "联动"
+        case .ja: return "確保済み"
+        case .ko: return "고정됨"
+        }
+    }
+
+    var ramCompressed: String {
+        switch language {
+        case .en: return "Compressed"
+        case .zh: return "压缩"
+        case .ja: return "圧縮"
+        case .ko: return "압축됨"
+        }
+    }
+
+    var ramCached: String {
+        switch language {
+        case .en: return "Cached"
+        case .zh: return "缓存"
+        case .ja: return "キャッシュ"
+        case .ko: return "캐시"
+        }
+    }
+
+    var ramFree: String {
+        switch language {
+        case .en: return "Free"
+        case .zh: return "可用"
+        case .ja: return "空き"
+        case .ko: return "여유"
+        }
+    }
+
+    var ramSwap: String {
+        switch language {
+        case .en: return "Swap"
+        case .zh: return "交换"
+        case .ja: return "スワップ"
+        case .ko: return "스왑"
+        }
+    }
+
+    // Ranking
+    var rankingTitle: String {
+        switch language {
+        case .en: return "Top Memory"
+        case .zh: return "占用排行"
+        case .ja: return "メモリ上位"
+        case .ko: return "메모리 상위"
+        }
+    }
+
+    var byAppTag: String {
+        switch language {
+        case .en: return "By App"
+        case .zh: return "按应用"
+        case .ja: return "アプリ別"
+        case .ko: return "앱별"
+        }
+    }
+
+    var byProcessTag: String {
+        switch language {
+        case .en: return "By Process"
+        case .zh: return "按进程"
+        case .ja: return "プロセス別"
+        case .ko: return "프로세스별"
+        }
+    }
+
+    // Update banner
+    func updateStatusText(_ state: UpdateState) -> String {
+        switch state {
+        case .idle:
+            return ""
+        case .checking:
+            switch language {
+            case .en: return "Checking for updates…"
+            case .zh: return "正在检查更新…"
+            case .ja: return "アップデートを確認中…"
+            case .ko: return "업데이트 확인 중…"
+            }
+        case .downloading(let sha):
+            switch language {
+            case .en: return "Downloading source (\(sha))…"
+            case .zh: return "正在下载源码 (\(sha))…"
+            case .ja: return "ソースをダウンロード中 (\(sha))…"
+            case .ko: return "소스 다운로드 중 (\(sha))…"
+            }
+        case .building(let sha):
+            switch language {
+            case .en: return "Building & signing (\(sha))…"
+            case .zh: return "正在编译签名 (\(sha))…"
+            case .ja: return "ビルド・署名中 (\(sha))…"
+            case .ko: return "빌드 및 서명 중 (\(sha))…"
+            }
+        case .restarting:
+            switch language {
+            case .en: return "Update complete, restarting…"
+            case .zh: return "更新完成，正在重启…"
+            case .ja: return "更新完了、再起動中…"
+            case .ko: return "업데이트 완료, 재시작 중…"
+            }
+        case .upToDate(let version, let sha):
+            switch language {
+            case .en: return "Up to date v\(version) (\(sha))"
+            case .zh: return "已是最新 v\(version) (\(sha))"
+            case .ja: return "最新です v\(version) (\(sha))"
+            case .ko: return "최신 버전 v\(version) (\(sha))"
+            }
+        case .failed(let msg):
+            return msg
+        }
+    }
+
+    var reinstallButton: String {
+        switch language {
+        case .en: return "Reinstall"
+        case .zh: return "重装"
+        case .ja: return "再導入"
+        case .ko: return "재설치"
+        }
+    }
+
+    // Menu items
+    var menuLanguage: String {
+        switch language {
+        case .en: return "Language"
+        case .zh: return "语言 (Language)"
+        case .ja: return "言語 (Language)"
+        case .ko: return "언어 (Language)"
+        }
+    }
+
+    func menuCPUToggle(expanded: Bool) -> String {
+        switch language {
+        case .en: return expanded ? "Collapse CPU Core Details" : "Expand CPU Core Details"
+        case .zh: return expanded ? "收起 CPU 核心详情" : "展开 CPU 核心详情"
+        case .ja: return expanded ? "CPU コア詳細を折りたたむ" : "CPU コア詳細を展開"
+        case .ko: return expanded ? "CPU 코어 세부 정보 접기" : "CPU 코어 세부 정보 펼치기"
+        }
+    }
+
+    func menuToggleLabel(enabled: Bool, text: String) -> String {
+        enabled ? "✓ \(text)" : text
+    }
+
+    var menuShowTemperatures: String {
+        switch language {
+        case .en: return "Temperature Sensors"
+        case .zh: return "显示温度传感"
+        case .ja: return "温度センサーを表示"
+        case .ko: return "온도 센서 표시"
+        }
+    }
+
+    var menuShowDisk: String {
+        switch language {
+        case .en: return "Disk Space"
+        case .zh: return "显示硬盘空间"
+        case .ja: return "ディスク容量を表示"
+        case .ko: return "디스크 공간 표시"
+        }
+    }
+
+    var menuGlassTransparency: String {
+        switch language {
+        case .en: return "Glass Transparency"
+        case .zh: return "玻璃透明度"
+        case .ja: return "ガラス透明度"
+        case .ko: return "유리 투명도"
+        }
+    }
+
+    func glassPresetLabel(value: Double) -> String {
+        let pct = Int((value * 100).rounded())
+        switch (language, pct) {
+        case (.en, 0): return "Opaque 0%"
+        case (.en, 30): return "Frosted 30%"
+        case (.en, 65): return "Clear 65%"
+        case (.en, 85): return "Ultra Clear 85%"
+        case (.en, 100): return "Transparent 100%"
+        case (.zh, 0): return "不透明 0%"
+        case (.zh, 30): return "磨砂 30%"
+        case (.zh, 65): return "清透 65%"
+        case (.zh, 85): return "极透 85%"
+        case (.zh, 100): return "全透明 100%"
+        case (.ja, 0): return "不透明 0%"
+        case (.ja, 30): return "フロスト 30%"
+        case (.ja, 65): return "クリア 65%"
+        case (.ja, 85): return "高透過 85%"
+        case (.ja, 100): return "完全透明 100%"
+        case (.ko, 0): return "불투명 0%"
+        case (.ko, 30): return "반투명 30%"
+        case (.ko, 65): return "클리어 65%"
+        case (.ko, 85): return "초투명 85%"
+        case (.ko, 100): return "완전 투명 100%"
+        default: return "\(pct)%"
+        }
+    }
+
+    func menuSliderToggle(visible: Bool) -> String {
+        switch language {
+        case .en: return visible ? "Hide Transparency Slider" : "Adjust Transparency Slider…"
+        case .zh: return visible ? "隐藏透明度滑块" : "调节玻璃透明度滑块…"
+        case .ja: return visible ? "透明度スライダーを隠す" : "透明度スライダーを調整…"
+        case .ko: return visible ? "투명도 슬라이더 숨기기" : "투명도 슬라이더 조절…"
+        }
+    }
+
+    func menuGrouping(byApp: Bool) -> String {
+        switch language {
+        case .en: return byApp ? "✓ Group by App / Switch to Per Process" : "Group by App / ✓ Per Process"
+        case .zh: return byApp ? "✓ 按应用合并（当前） / 切换为按进程" : "按应用合并 / ✓ 按进程显示（当前）"
+        case .ja: return byApp ? "✓ アプリ別（現在） / プロセス別に切替" : "アプリ別 / ✓ プロセス別（現在）"
+        case .ko: return byApp ? "✓ 앱별 병합 (현재) / 프로세스별로 전환" : "앱별 병합 / ✓ 프로세스별 (현재)"
+        }
+    }
+
+    var menuTopCount: String {
+        switch language {
+        case .en: return "Top Items"
+        case .zh: return "显示数量"
+        case .ja: return "表示件数"
+        case .ko: return "표시 개수"
+        }
+    }
+
+    func menuTopCountOption(n: Int) -> String {
+        switch language {
+        case .en: return "Top \(n)"
+        case .zh: return "前 \(n) 项"
+        case .ja: return "上位 \(n) 件"
+        case .ko: return "상위 \(n)개"
+        }
+    }
+
+    var menuRefreshInterval: String {
+        switch language {
+        case .en: return "Refresh Interval"
+        case .zh: return "刷新间隔"
+        case .ja: return "更新間隔"
+        case .ko: return "새로고침 간격"
+        }
+    }
+
+    func menuSeconds(sec: Int) -> String {
+        switch language {
+        case .en: return "\(sec)s"
+        case .zh: return "\(sec) 秒"
+        case .ja: return "\(sec) 秒"
+        case .ko: return "\(sec)초"
+        }
+    }
+
+    var menuWindowLevel: String {
+        switch language {
+        case .en: return "Window Level"
+        case .zh: return "窗口层级"
+        case .ja: return "ウィンドウ階層"
+        case .ko: return "창 계층"
+        }
+    }
+
+    var menuCurrentDesktop: String {
+        switch language {
+        case .en: return "Current Desktop (No Flash)"
+        case .zh: return "固定在当前桌面（防切屏闪烁）"
+        case .ja: return "現在のデスクトップに固定（点滅防止）"
+        case .ko: return "현재 데스크탑에 고정 (깜박임 방지)"
+        }
+    }
+
+    var menuAllDesktops: String {
+        switch language {
+        case .en: return "All Desktops"
+        case .zh: return "跨所有桌面显示"
+        case .ja: return "すべてのデスクトップに表示"
+        case .ko: return "모든 데스크탑에 표시"
+        }
+    }
+
+    var menuAlwaysOnTop: String {
+        switch language {
+        case .en: return "Always on Top"
+        case .zh: return "置顶悬浮"
+        case .ja: return "常に最前面"
+        case .ko: return "항상 위에 표시"
+        }
+    }
+
+    var menuLockPosition: String {
+        switch language {
+        case .en: return "Lock Position"
+        case .zh: return "锁定位置（防误拖）"
+        case .ja: return "位置をロック"
+        case .ko: return "위치 잠금"
+        }
+    }
+
+    var menuLaunchAtLogin: String {
+        switch language {
+        case .en: return "Launch at Login"
+        case .zh: return "开机自动启动"
+        case .ja: return "ログイン時に起動"
+        case .ko: return "로그인 시 자동 실행"
+        }
+    }
+
+    func menuUpdateToLatest(version: String) -> String {
+        switch language {
+        case .en: return "Update to Latest (v\(version))"
+        case .zh: return "一键更新到最新版 (v\(version))"
+        case .ja: return "最新版に更新 (v\(version))"
+        case .ko: return "최신 버전으로 업데이트 (v\(version))"
+        }
+    }
+
+    var menuOpenActivityMonitor: String {
+        switch language {
+        case .en: return "Open Activity Monitor"
+        case .zh: return "打开活动监视器"
+        case .ja: return "アクティビティモニタを開く"
+        case .ko: return "활성 상태 보기 열기"
+        }
+    }
+
+    var menuRefreshNow: String {
+        switch language {
+        case .en: return "Refresh Now"
+        case .zh: return "立即刷新"
+        case .ja: return "今すぐ更新"
+        case .ko: return "지금 새로고침"
+        }
+    }
+
+    var menuQuit: String {
+        switch language {
+        case .en: return "Quit RAMWidget"
+        case .zh: return "退出 RAMWidget"
+        case .ja: return "RAMWidget を終了"
+        case .ko: return "RAMWidget 종료"
+        }
+    }
+}
+
 // MARK: - Models
 
 enum MemoryPressureLevel: Int {
@@ -139,6 +706,26 @@ struct SensorReading: Identifiable, Equatable {
     ]
 }
 
+struct DiskSnapshot: Equatable {
+    let totalBytes: UInt64
+    let usedBytes: UInt64
+    let freeBytes: UInt64
+    let available: Bool
+
+    var usedRatio: Double {
+        guard totalBytes > 0 else { return 0 }
+        return min(1.0, max(0.0, Double(usedBytes) / Double(totalBytes)))
+    }
+
+    static let empty = DiskSnapshot(totalBytes: 0, usedBytes: 0, freeBytes: 0, available: false)
+    static let preview = DiskSnapshot(
+        totalBytes: 1_000_000_000_000,
+        usedBytes: 642_000_000_000,
+        freeBytes: 358_000_000_000,
+        available: true
+    )
+}
+
 struct RAMSnapshot {
     let totalBytes: UInt64
     let appBytes: UInt64
@@ -154,6 +741,7 @@ struct RAMSnapshot {
     let cpu: CPUSnapshot
     let gpu: GPUSnapshot
     let temperatures: [SensorReading]
+    let disk: DiskSnapshot
     let updatedAt: Date
 
     static let empty = RAMSnapshot(
@@ -171,6 +759,7 @@ struct RAMSnapshot {
         cpu: .empty,
         gpu: .empty,
         temperatures: [],
+        disk: .empty,
         updatedAt: Date()
     )
 
@@ -213,6 +802,7 @@ struct RAMSnapshot {
             cpu: .preview,
             gpu: .preview,
             temperatures: SensorReading.preview,
+            disk: .preview,
             updatedAt: Date()
         )
     }()
@@ -255,6 +845,21 @@ enum MemoryFormatter {
             return String(format: "%.0f GB", gb.rounded())
         }
         return String(format: "%.1f GB", gb)
+    }
+
+    /// Formats disk capacity using macOS Finder / Disk Utility decimal units (1 GB = 10^9 bytes).
+    static func formatDisk(_ bytes: UInt64) -> String {
+        if bytes >= 1_000_000_000_000 {
+            return String(format: "%.2f TB", Double(bytes) / 1_000_000_000_000.0)
+        }
+        let gb = Double(bytes) / 1_000_000_000.0
+        if gb >= 100.0 {
+            return String(format: "%.0f GB", gb)
+        } else if gb >= 1.0 {
+            return String(format: "%.1f GB", gb)
+        } else {
+            return String(format: "%.0f MB", Double(bytes) / 1_000_000.0)
+        }
     }
 }
 
@@ -847,6 +1452,49 @@ final class TemperatureSampler {
     }
 }
 
+// MARK: - Disk Space Sampler (Read-Only Volume Metadata, Cached)
+
+final class DiskSampler {
+    private let rootURL = URL(fileURLWithPath: "/")
+    private let refreshInterval: TimeInterval = 15.0
+    private var cached: DiskSnapshot = .empty
+    private var lastSampledAt: Date = .distantPast
+
+    func sample(force: Bool = false) -> DiskSnapshot {
+        let now = Date()
+        if !force && cached.available && now.timeIntervalSince(lastSampledAt) < refreshInterval {
+            return cached
+        }
+
+        let keys: Set<URLResourceKey> = [
+            .volumeTotalCapacityKey,
+            .volumeAvailableCapacityForImportantUsageKey,
+            .volumeAvailableCapacityKey,
+        ]
+        guard let values = try? rootURL.resourceValues(forKeys: keys),
+              let totalInt = values.volumeTotalCapacity,
+              totalInt > 0 else {
+            return cached
+        }
+
+        let totalBytes = UInt64(totalInt)
+        let freeBytes: UInt64
+        if let important = values.volumeAvailableCapacityForImportantUsage, important >= 0 {
+            freeBytes = min(totalBytes, UInt64(important))
+        } else if let avail = values.volumeAvailableCapacity, avail >= 0 {
+            freeBytes = min(totalBytes, UInt64(avail))
+        } else {
+            return cached
+        }
+
+        let usedBytes = totalBytes > freeBytes ? totalBytes - freeBytes : 0
+        let snap = DiskSnapshot(totalBytes: totalBytes, usedBytes: usedBytes, freeBytes: freeBytes, available: true)
+        cached = snap
+        lastSampledAt = now
+        return snap
+    }
+}
+
 // MARK: - RAM & System Sampler
 
 final class RAMSampler {
@@ -856,6 +1504,7 @@ final class RAMSampler {
     private let cpuSampler = CPUSampler()
     private let gpuSampler = GPUSampler()
     private let tempSampler = TemperatureSampler()
+    private let diskSampler = DiskSampler()
 
     init() {
         var mem: UInt64 = 0
@@ -873,7 +1522,7 @@ final class RAMSampler {
         self.pageSize = ps > 0 ? UInt64(ps) : 16384
     }
 
-    func sample(groupByApp: Bool, topCount: Int, includeTemperatures: Bool) -> RAMSnapshot {
+    func sample(groupByApp: Bool, topCount: Int, includeTemperatures: Bool, includeDisk: Bool, forceDiskRefresh: Bool = false) -> RAMSnapshot {
         var vm = vm_statistics64_data_t()
         var count = mach_msg_type_number_t(MemoryLayout<vm_statistics64_data_t>.stride / MemoryLayout<integer_t>.stride)
         let kerr: kern_return_t = withUnsafeMutablePointer(to: &vm) { ptr in
@@ -926,6 +1575,7 @@ final class RAMSampler {
         let cpuSnap = cpuSampler.sample()
         let gpuSnap = gpuSampler.sample()
         let temps = includeTemperatures ? tempSampler.sample() : []
+        let diskSnap = includeDisk ? diskSampler.sample(force: forceDiskRefresh) : .empty
 
         return RAMSnapshot(
             totalBytes: totalBytes,
@@ -942,6 +1592,7 @@ final class RAMSampler {
             cpu: cpuSnap,
             gpu: gpuSnap,
             temperatures: temps,
+            disk: diskSnap,
             updatedAt: Date()
         )
     }
@@ -1515,6 +2166,7 @@ final class AppUpdater {
 
 final class RAMMonitorViewModel: ObservableObject {
     private enum PrefKey {
+        static let language = "language"
         static let groupByApp = "groupByApp"
         static let topCount = "topCount"
         static let refreshInterval = "refreshInterval"
@@ -1523,20 +2175,23 @@ final class RAMMonitorViewModel: ObservableObject {
         static let positionLocked = "positionLocked"
         static let cpuExpanded = "cpuExpanded"
         static let showTemperatures = "showTemperatures"
+        static let showDisk = "showDisk"
         static let glassTransparency = "glassTransparency"
         static let windowX = "windowX"
         static let windowY = "windowY"
     }
 
     static let glassTransparencyRange: ClosedRange<Double> = 0.0...1.0
-    static let glassPresets: [(label: String, value: Double)] = [
-        ("不透明 0%", 0.00),
-        ("磨砂 30%", 0.30),
-        ("清透 65%", 0.65),
-        ("极透 85%", 0.85),
-        ("全透明 100%", 1.00),
-    ]
+    static let glassPresetValues: [Double] = [0.00, 0.30, 0.65, 0.85, 1.00]
 
+    var l10n: L10n { L10n(language: language) }
+
+    @Published var language: AppLanguage {
+        didSet {
+            guard !isPreview else { return }
+            defaults.set(language.rawValue, forKey: PrefKey.language)
+        }
+    }
     @Published var snapshot: RAMSnapshot = .empty
     @Published var groupByApp: Bool {
         didSet {
@@ -1596,6 +2251,14 @@ final class RAMMonitorViewModel: ObservableObject {
             refreshNow()
         }
     }
+    @Published var showDisk: Bool {
+        didSet {
+            guard !isPreview else { return }
+            defaults.set(showDisk, forKey: PrefKey.showDisk)
+            onLayoutConfigChanged?()
+            refreshNow(forceDisk: true)
+        }
+    }
     @Published var glassTransparency: Double {
         didSet {
             let clamped = min(Self.glassTransparencyRange.upperBound, max(Self.glassTransparencyRange.lowerBound, glassTransparency))
@@ -1644,11 +2307,13 @@ final class RAMMonitorViewModel: ObservableObject {
         previewSnapshot: RAMSnapshot? = nil,
         previewIcons: [String: NSImage] = [:],
         previewCPUExpanded: Bool = false,
-        previewGlassTransparency: Double = 0.65
+        previewGlassTransparency: Double = 0.65,
+        previewLanguage: AppLanguage = .en
     ) {
         if let previewSnapshot = previewSnapshot {
             self.isPreview = true
             self.sampler = nil
+            self.language = previewLanguage
             self.groupByApp = true
             self.topCount = previewSnapshot.topItems.count
             self.refreshInterval = 3.0
@@ -1657,6 +2322,7 @@ final class RAMMonitorViewModel: ObservableObject {
             self.positionLocked = false
             self.cpuExpanded = previewCPUExpanded
             self.showTemperatures = !previewSnapshot.temperatures.isEmpty
+            self.showDisk = previewSnapshot.disk.available
             self.glassTransparency = previewGlassTransparency
             self.showGlassSlider = false
             self.launchAtLogin = true
@@ -1668,6 +2334,13 @@ final class RAMMonitorViewModel: ObservableObject {
         self.isPreview = false
         self.sampler = RAMSampler()
         self.launchAtLogin = LaunchAgentManager.isEnabled
+
+        if let savedLang = defaults.string(forKey: PrefKey.language),
+           let parsed = AppLanguage(rawValue: savedLang) {
+            self.language = parsed
+        } else {
+            self.language = .en
+        }
 
         if defaults.object(forKey: PrefKey.groupByApp) != nil {
             self.groupByApp = defaults.bool(forKey: PrefKey.groupByApp)
@@ -1689,6 +2362,12 @@ final class RAMMonitorViewModel: ObservableObject {
             self.showTemperatures = defaults.bool(forKey: PrefKey.showTemperatures)
         } else {
             self.showTemperatures = true
+        }
+
+        if defaults.object(forKey: PrefKey.showDisk) != nil {
+            self.showDisk = defaults.bool(forKey: PrefKey.showDisk)
+        } else {
+            self.showDisk = true
         }
 
         if defaults.object(forKey: PrefKey.glassTransparency) != nil {
@@ -1797,19 +2476,32 @@ final class RAMMonitorViewModel: ObservableObject {
         timer = newTimer
     }
 
-    func refreshNow() {
+    func refreshNow(forceDisk: Bool = false) {
         guard let sampler = sampler else { return }
         let group = groupByApp
         let top = topCount
         let includeTemps = showTemperatures
+        let includeDisk = showDisk
         queue.async { [weak self] in
             guard let self = self else { return }
-            let snap = sampler.sample(groupByApp: group, topCount: top, includeTemperatures: includeTemps)
+            let snap = sampler.sample(
+                groupByApp: group,
+                topCount: top,
+                includeTemperatures: includeTemps,
+                includeDisk: includeDisk,
+                forceDiskRefresh: forceDisk
+            )
             DispatchQueue.main.async { [weak self] in
                 guard let self = self else { return }
                 let prevTempEmpty = self.snapshot.temperatures.isEmpty
+                let prevDiskAvailable = self.snapshot.disk.available
+                let prevTopCount = self.snapshot.topItems.count
+                let prevCoreCount = self.snapshot.cpu.cores.count
                 self.snapshot = snap
-                if prevTempEmpty != snap.temperatures.isEmpty {
+                if prevTempEmpty != snap.temperatures.isEmpty ||
+                    prevDiskAvailable != snap.disk.available ||
+                    prevTopCount != snap.topItems.count ||
+                    prevCoreCount != snap.cpu.cores.count {
                     self.onLayoutConfigChanged?()
                 }
             }
@@ -1820,6 +2512,9 @@ final class RAMMonitorViewModel: ObservableObject {
         var h: CGFloat = 290 + CGFloat(topCount) * 23
         if showTemperatures && !snapshot.temperatures.isEmpty {
             h += 42
+        }
+        if showDisk && snapshot.disk.available {
+            h += 52
         }
         if showGlassSlider {
             h += 38
@@ -1850,6 +2545,7 @@ struct RAMWidgetView: View {
     static let widgetWidth: CGFloat = 324
     static let cornerRadius: CGFloat = 22
 
+    private var l10n: L10n { viewModel.l10n }
     private var snap: RAMSnapshot { viewModel.snapshot }
     private var transparency: Double {
         min(1.0, max(0.0, viewModel.glassTransparency))
@@ -1901,6 +2597,10 @@ struct RAMWidgetView: View {
 
             if viewModel.showTemperatures && !snap.temperatures.isEmpty {
                 temperatureRowView
+            }
+
+            if viewModel.showDisk && snap.disk.available {
+                diskSummaryCard
             }
 
             glassDivider
@@ -1984,7 +2684,7 @@ struct RAMWidgetView: View {
                 .font(.system(size: 11.5, weight: .semibold))
                 .foregroundStyle(.secondary)
 
-            Text("系统监控")
+            Text(l10n.appTitle)
                 .font(.system(size: 12, weight: .semibold))
 
             if viewModel.positionLocked {
@@ -2011,7 +2711,7 @@ struct RAMWidgetView: View {
                             .frame(width: 18, height: 18)
                     }
                     .buttonStyle(.plain)
-                    .help("一键更新到最新版 (v\(AppUpdater.currentVersion))")
+                    .help(l10n.updateTooltip(version: AppUpdater.currentVersion))
                 }
 
                 Button {
@@ -2025,7 +2725,7 @@ struct RAMWidgetView: View {
                         .frame(width: 20, height: 18)
                 }
                 .buttonStyle(.plain)
-                .help("调节玻璃透明度")
+                .help(l10n.transparencyTooltip)
 
                 Menu {
                     widgetMenuContent
@@ -2060,20 +2760,20 @@ struct RAMWidgetView: View {
                     .controlSize(.mini)
                     .scaleEffect(0.7)
                     .frame(width: 12, height: 12)
-                Text(viewModel.updateState.statusText)
+                Text(l10n.updateStatusText(viewModel.updateState))
                     .font(.system(size: 10, weight: .medium))
                     .lineLimit(1)
                 Spacer(minLength: 2)
 
-            case .upToDate(let version, let shortSHA):
+            case .upToDate:
                 Image(systemName: "checkmark.circle.fill")
                     .font(.system(size: 10.5))
                     .foregroundStyle(.green)
-                Text("已是最新 v\(version) (\(shortSHA))")
+                Text(l10n.updateStatusText(viewModel.updateState))
                     .font(.system(size: 10, weight: .medium))
                     .lineLimit(1)
                 Spacer(minLength: 2)
-                Button("重装") {
+                Button(l10n.reinstallButton) {
                     viewModel.triggerUpdate(force: true)
                 }
                 .font(.system(size: 9.5, weight: .medium))
@@ -2118,19 +2818,19 @@ struct RAMWidgetView: View {
 
     private var glassSliderBarView: some View {
         HStack(spacing: 7) {
-            Text("透明度")
+            Text(l10n.transparencyLabel)
                 .font(.system(size: 10, weight: .medium))
                 .foregroundStyle(.secondary)
 
             Slider(value: $viewModel.glassTransparency, in: RAMMonitorViewModel.glassTransparencyRange)
                 .controlSize(.mini)
-                .help("0% 不透明 → 100% 全透明")
+                .help(l10n.sliderTooltip)
 
             Text("\(Int((viewModel.glassTransparency * 100).rounded()))%")
                 .font(.system(size: 10, weight: .semibold).monospacedDigit())
                 .frame(width: 34, alignment: .trailing)
 
-            Button("完成") {
+            Button(l10n.doneButton) {
                 withAnimation(.easeInOut(duration: 0.18)) {
                     viewModel.showGlassSlider = false
                 }
@@ -2144,7 +2844,7 @@ struct RAMWidgetView: View {
         .padding(.horizontal, 9)
         .padding(.vertical, 5)
         .background(innerRoundedBackground(cornerRadius: 10, highlighted: false))
-        .help("0% 不透明 → 100% 全透明")
+        .help(l10n.sliderTooltip)
     }
 
     private var computeCardsRow: some View {
@@ -2193,10 +2893,11 @@ struct RAMWidgetView: View {
                 }
                 .frame(height: 5)
 
-                Text(String(format: "用户 %.0f%% · 系统 %.0f%%", snap.cpu.userUsage * 100, snap.cpu.systemUsage * 100))
+                Text(l10n.cpuSubtext(userPct: snap.cpu.userUsage * 100, sysPct: snap.cpu.systemUsage * 100))
                     .font(.system(size: 9.5).monospacedDigit())
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.82)
             }
             .padding(.horizontal, 9)
             .padding(.vertical, 7)
@@ -2205,7 +2906,7 @@ struct RAMWidgetView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(viewModel.cpuExpanded ? "点击收起核心详情" : "点击展开每个核心细节")
+        .help(viewModel.cpuExpanded ? l10n.cpuCollapseTooltip : l10n.cpuExpandTooltip)
     }
 
     private var gpuSummaryCard: some View {
@@ -2242,18 +2943,20 @@ struct RAMWidgetView: View {
 
             if snap.gpu.available {
                 if snap.gpu.inUseMemoryBytes > 0 {
-                    Text(String(format: "渲染 %.0f%% · 显存 %@", snap.gpu.rendererUtilization * 100, MemoryFormatter.formatCompactGB(snap.gpu.inUseMemoryBytes)))
+                    Text(l10n.gpuSubtextWithMem(renderPct: snap.gpu.rendererUtilization * 100, mem: MemoryFormatter.formatCompactGB(snap.gpu.inUseMemoryBytes)))
                         .font(.system(size: 9.5).monospacedDigit())
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
+                        .minimumScaleFactor(0.82)
                 } else {
-                    Text(String(format: "渲染 %.0f%% · 切片 %.0f%%", snap.gpu.rendererUtilization * 100, snap.gpu.tilerUtilization * 100))
+                    Text(l10n.gpuSubtextWithTiler(renderPct: snap.gpu.rendererUtilization * 100, tilerPct: snap.gpu.tilerUtilization * 100))
                         .font(.system(size: 9.5).monospacedDigit())
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
+                        .minimumScaleFactor(0.82)
                 }
             } else {
-                Text("暂不可用")
+                Text(l10n.unavailable)
                     .font(.system(size: 9.5))
                     .foregroundStyle(.secondary)
             }
@@ -2293,11 +2996,11 @@ struct RAMWidgetView: View {
                     HStack(spacing: 5) {
                         Text(cluster.name)
                             .font(.system(size: 10, weight: .semibold))
-                        Text("· \(clusterCores.count)核")
+                        Text(l10n.clusterCores(count: clusterCores.count))
                             .font(.system(size: 9.5))
                             .foregroundStyle(.secondary)
                         Spacer()
-                        Text(String(format: "均 %.0f%%", avg * 100))
+                        Text(l10n.clusterAvg(pct: avg * 100))
                             .font(.system(size: 9.5, weight: .medium).monospacedDigit())
                             .foregroundStyle(.secondary)
                     }
@@ -2349,10 +3052,11 @@ struct RAMWidgetView: View {
                         .fill(tone)
                         .frame(width: 5, height: 5)
                     VStack(alignment: .leading, spacing: 0.5) {
-                        Text(sensor.label)
+                        Text(l10n.sensorLabel(id: sensor.id, fallback: sensor.label))
                             .font(.system(size: 8.5, weight: .medium))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
+                            .minimumScaleFactor(0.75)
                         Text(String(format: "%.0f°C", sensor.celsius))
                             .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
                             .lineLimit(1)
@@ -2367,20 +3071,65 @@ struct RAMWidgetView: View {
         }
     }
 
+    private var diskSummaryCard: some View {
+        let ratio = snap.disk.usedRatio
+        let barColor: Color = ratio >= 0.90 ? .red : (ratio >= 0.75 ? .orange : .indigo)
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 5) {
+                Image(systemName: "internaldrive")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                Text(l10n.diskTitle)
+                    .font(.system(size: 11, weight: .semibold))
+                Spacer(minLength: 4)
+                Text(l10n.diskSummary(used: MemoryFormatter.formatDisk(snap.disk.usedBytes), free: MemoryFormatter.formatDisk(snap.disk.freeBytes)))
+                    .font(.system(size: 9.5).monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.82)
+                Text(String(format: "%.0f%%", ratio * 100))
+                    .font(.system(size: 11.5, weight: .bold).monospacedDigit())
+                    .frame(minWidth: 28, alignment: .trailing)
+            }
+
+            GeometryReader { geo in
+                let w = geo.size.width
+                ZStack(alignment: .leading) {
+                    RoundedRectangle(cornerRadius: 3, style: .continuous)
+                        .fill(Color.primary.opacity(0.11))
+                    RoundedRectangle(cornerRadius: 3, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [barColor.opacity(0.88), (ratio >= 0.75 ? barColor : Color.blue).opacity(0.92)],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
+                        .frame(width: max(0, CGFloat(ratio) * w))
+                }
+            }
+            .frame(height: 5)
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 7)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(innerCardBackground(highlighted: false))
+    }
+
     private var ramHeaderView: some View {
         HStack(spacing: 6) {
             Image(systemName: "memorychip")
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(.secondary)
 
-            Text("内存")
+            Text(l10n.memoryTitle)
                 .font(.system(size: 12.5, weight: .semibold))
 
             HStack(spacing: 4) {
                 Circle()
                     .fill(snap.pressure.color)
                     .frame(width: 5.5, height: 5.5)
-                Text(snap.pressure.label)
+                Text(l10n.pressureLabel(snap.pressure))
                     .font(.system(size: 9.5, weight: .medium))
             }
             .padding(.horizontal, 5.5)
@@ -2425,16 +3174,16 @@ struct RAMWidgetView: View {
     private var detailGridView: some View {
         VStack(spacing: 4.5) {
             HStack(spacing: 12) {
-                metricCell(color: .blue, label: "应用", value: MemoryFormatter.format(snap.appBytes))
-                metricCell(color: .orange, label: "联动", value: MemoryFormatter.format(snap.wiredBytes))
+                metricCell(color: .blue, label: l10n.ramApp, value: MemoryFormatter.format(snap.appBytes))
+                metricCell(color: .orange, label: l10n.ramWired, value: MemoryFormatter.format(snap.wiredBytes))
             }
             HStack(spacing: 12) {
-                metricCell(color: .purple, label: "压缩", value: MemoryFormatter.format(snap.compressedBytes))
-                metricCell(color: .cyan, label: "缓存", value: MemoryFormatter.format(snap.cachedBytes))
+                metricCell(color: .purple, label: l10n.ramCompressed, value: MemoryFormatter.format(snap.compressedBytes))
+                metricCell(color: .cyan, label: l10n.ramCached, value: MemoryFormatter.format(snap.cachedBytes))
             }
             HStack(spacing: 12) {
-                metricCell(color: .green, label: "可用", value: MemoryFormatter.format(snap.freeBytes))
-                metricCell(color: .pink, label: "交换", value: MemoryFormatter.format(snap.swapUsedBytes))
+                metricCell(color: .green, label: l10n.ramFree, value: MemoryFormatter.format(snap.freeBytes))
+                metricCell(color: .pink, label: l10n.ramSwap, value: MemoryFormatter.format(snap.swapUsedBytes))
             }
         }
     }
@@ -2456,10 +3205,10 @@ struct RAMWidgetView: View {
 
     private var rankingHeaderView: some View {
         HStack(spacing: 6) {
-            Text("占用排行")
+            Text(l10n.rankingTitle)
                 .font(.system(size: 10.5, weight: .semibold))
                 .foregroundStyle(.secondary)
-            Text(viewModel.groupByApp ? "按应用" : "按进程")
+            Text(viewModel.groupByApp ? l10n.byAppTag : l10n.byProcessTag)
                 .font(.system(size: 9, weight: .medium))
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 5)
@@ -2471,7 +3220,7 @@ struct RAMWidgetView: View {
 
     private var rankingListView: some View {
         VStack(spacing: 4.5) {
-            ForEach(snap.topItems) { item in
+            ForEach(Array(snap.topItems.prefix(viewModel.topCount))) { item in
                 HStack(spacing: 6) {
                     Image(nsImage: viewModel.icon(for: item))
                         .resizable()
@@ -2517,12 +3266,24 @@ struct RAMWidgetView: View {
 
     @ViewBuilder
     private var widgetMenuContent: some View {
+        Menu(l10n.menuLanguage) {
+            ForEach(AppLanguage.allCases) { lang in
+                Button {
+                    viewModel.language = lang
+                } label: {
+                    Text(l10n.menuToggleLabel(enabled: viewModel.language == lang, text: lang.displayName))
+                }
+            }
+        }
+
+        Divider()
+
         Button {
             withAnimation(.easeInOut(duration: 0.2)) {
                 viewModel.cpuExpanded.toggle()
             }
         } label: {
-            Text(viewModel.cpuExpanded ? "收起 CPU 核心详情" : "展开 CPU 核心详情")
+            Text(l10n.menuCPUToggle(expanded: viewModel.cpuExpanded))
         }
 
         Button {
@@ -2530,20 +3291,28 @@ struct RAMWidgetView: View {
                 viewModel.showTemperatures.toggle()
             }
         } label: {
-            Text(viewModel.showTemperatures ? "✓ 显示温度传感" : "显示温度传感")
+            Text(l10n.menuToggleLabel(enabled: viewModel.showTemperatures, text: l10n.menuShowTemperatures))
         }
 
-        Menu("玻璃透明度") {
-            ForEach(RAMMonitorViewModel.glassPresets, id: \.label) { preset in
+        Button {
+            withAnimation(.easeInOut(duration: 0.2)) {
+                viewModel.showDisk.toggle()
+            }
+        } label: {
+            Text(l10n.menuToggleLabel(enabled: viewModel.showDisk, text: l10n.menuShowDisk))
+        }
+
+        Menu(l10n.menuGlassTransparency) {
+            ForEach(RAMMonitorViewModel.glassPresetValues, id: \.self) { value in
                 Button {
-                    viewModel.glassTransparency = preset.value
+                    viewModel.glassTransparency = value
                 } label: {
-                    let isSelected = abs(viewModel.glassTransparency - preset.value) < 0.03
-                    Text(isSelected ? "✓ \(preset.label)" : preset.label)
+                    let isSelected = abs(viewModel.glassTransparency - value) < 0.03
+                    Text(l10n.menuToggleLabel(enabled: isSelected, text: l10n.glassPresetLabel(value: value)))
                 }
             }
             Divider()
-            Button(viewModel.showGlassSlider ? "隐藏透明度滑块" : "调节玻璃透明度滑块…") {
+            Button(l10n.menuSliderToggle(visible: viewModel.showGlassSlider)) {
                 withAnimation(.easeInOut(duration: 0.18)) {
                     viewModel.showGlassSlider.toggle()
                 }
@@ -2555,46 +3324,46 @@ struct RAMWidgetView: View {
         Button {
             viewModel.groupByApp.toggle()
         } label: {
-            Text(viewModel.groupByApp ? "✓ 按应用合并（当前） / 切换为按进程" : "按应用合并 / ✓ 按进程显示（当前）")
+            Text(l10n.menuGrouping(byApp: viewModel.groupByApp))
         }
 
-        Menu("显示数量") {
+        Menu(l10n.menuTopCount) {
             ForEach([5, 8, 12], id: \.self) { n in
                 Button {
                     viewModel.topCount = n
                 } label: {
-                    Text(viewModel.topCount == n ? "✓ 前 \(n) 项" : "前 \(n) 项")
+                    Text(l10n.menuToggleLabel(enabled: viewModel.topCount == n, text: l10n.menuTopCountOption(n: n)))
                 }
             }
         }
 
-        Menu("刷新间隔") {
+        Menu(l10n.menuRefreshInterval) {
             ForEach([2.0, 3.0, 5.0, 10.0], id: \.self) { sec in
                 Button {
                     viewModel.refreshInterval = sec
                 } label: {
-                    Text(viewModel.refreshInterval == sec ? "✓ \(Int(sec)) 秒" : "\(Int(sec)) 秒")
+                    Text(l10n.menuToggleLabel(enabled: viewModel.refreshInterval == sec, text: l10n.menuSeconds(sec: Int(sec))))
                 }
             }
         }
 
-        Menu("窗口层级") {
+        Menu(l10n.menuWindowLevel) {
             Button {
                 viewModel.alwaysOnTop = false
                 viewModel.joinAllDesktopSpaces = false
             } label: {
-                Text(!viewModel.alwaysOnTop && !viewModel.joinAllDesktopSpaces ? "✓ 固定在当前桌面（防切屏闪烁）" : "固定在当前桌面（防切屏闪烁）")
+                Text(l10n.menuToggleLabel(enabled: !viewModel.alwaysOnTop && !viewModel.joinAllDesktopSpaces, text: l10n.menuCurrentDesktop))
             }
             Button {
                 viewModel.alwaysOnTop = false
                 viewModel.joinAllDesktopSpaces = true
             } label: {
-                Text(!viewModel.alwaysOnTop && viewModel.joinAllDesktopSpaces ? "✓ 跨所有桌面显示" : "跨所有桌面显示")
+                Text(l10n.menuToggleLabel(enabled: !viewModel.alwaysOnTop && viewModel.joinAllDesktopSpaces, text: l10n.menuAllDesktops))
             }
             Button {
                 viewModel.alwaysOnTop = true
             } label: {
-                Text(viewModel.alwaysOnTop ? "✓ 置顶悬浮" : "置顶悬浮")
+                Text(l10n.menuToggleLabel(enabled: viewModel.alwaysOnTop, text: l10n.menuAlwaysOnTop))
             }
         }
 
@@ -2603,33 +3372,33 @@ struct RAMWidgetView: View {
         Button {
             viewModel.positionLocked.toggle()
         } label: {
-            Text(viewModel.positionLocked ? "✓ 锁定位置（防误拖）" : "锁定位置（防误拖）")
+            Text(l10n.menuToggleLabel(enabled: viewModel.positionLocked, text: l10n.menuLockPosition))
         }
 
         Button {
             viewModel.toggleLaunchAtLogin()
         } label: {
-            Text(viewModel.launchAtLogin ? "✓ 开机自动启动" : "开机自动启动")
+            Text(l10n.menuToggleLabel(enabled: viewModel.launchAtLogin, text: l10n.menuLaunchAtLogin))
         }
 
         Divider()
 
-        Button(viewModel.updateState.isBusy ? viewModel.updateState.statusText : "一键更新到最新版 (v\(AppUpdater.currentVersion))") {
+        Button(viewModel.updateState.isBusy ? l10n.updateStatusText(viewModel.updateState) : l10n.menuUpdateToLatest(version: AppUpdater.currentVersion)) {
             viewModel.triggerUpdate(force: false)
         }
         .disabled(viewModel.updateState.isBusy)
 
-        Button("打开活动监视器") {
+        Button(l10n.menuOpenActivityMonitor) {
             viewModel.openActivityMonitor()
         }
 
-        Button("立即刷新") {
-            viewModel.refreshNow()
+        Button(l10n.menuRefreshNow) {
+            viewModel.refreshNow(forceDisk: true)
         }
 
         Divider()
 
-        Button("退出 RAMWidget") {
+        Button(l10n.menuQuit) {
             NSApp.terminate(nil)
         }
     }
@@ -2678,7 +3447,7 @@ enum PreviewRenderer {
     }
 
     @MainActor
-    static func render(to outputPath: String, cpuExpanded: Bool = false) -> Bool {
+    static func render(to outputPath: String, cpuExpanded: Bool = false, language: AppLanguage = .en) -> Bool {
         let icons: [String: NSImage] = [
             "demo:safari": makeDemoIcon(symbol: "safari", startColor: NSColor(calibratedRed: 0.16, green: 0.62, blue: 0.98, alpha: 1), endColor: NSColor(calibratedRed: 0.11, green: 0.36, blue: 0.89, alpha: 1)),
             "demo:xcode": makeDemoIcon(symbol: "hammer.fill", startColor: NSColor(calibratedRed: 0.14, green: 0.56, blue: 0.99, alpha: 1), endColor: NSColor(calibratedRed: 0.09, green: 0.32, blue: 0.78, alpha: 1)),
@@ -2694,10 +3463,11 @@ enum PreviewRenderer {
             previewSnapshot: .preview,
             previewIcons: icons,
             previewCPUExpanded: cpuExpanded,
-            previewGlassTransparency: 0.65
+            previewGlassTransparency: 0.65,
+            previewLanguage: language
         )
 
-        let canvasHeight: CGFloat = cpuExpanded ? 780 : 600
+        let canvasHeight: CGFloat = cpuExpanded ? 830 : 650
         let canvas = ZStack {
             LinearGradient(
                 colors: [
@@ -3142,18 +3912,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func resizeKeepingTopRightAnchor(animated: Bool) {
+        hostingView.invalidateIntrinsicContentSize()
         hostingView.layoutSubtreeIfNeeded()
         let fitted = ceil(hostingView.fittingSize.height)
         let newHeight = max(220, fitted > 50 ? fitted : viewModel.estimatedHeight)
 
         let oldFrame = panel.frame
-        if abs(oldFrame.height - newHeight) < 1.0 && abs(oldFrame.width - widgetWidth) < 1.0 {
-            return
+        if abs(oldFrame.height - newHeight) >= 1.0 || abs(oldFrame.width - widgetWidth) >= 1.0 {
+            let newY = oldFrame.maxY - newHeight
+            let newFrame = NSRect(x: oldFrame.origin.x, y: newY, width: widgetWidth, height: newHeight)
+            panel.setFrame(newFrame, display: true, animate: animated)
+            viewModel.saveWindowOrigin(newFrame.origin)
         }
-        let newY = oldFrame.maxY - newHeight
-        let newFrame = NSRect(x: oldFrame.origin.x, y: newY, width: widgetWidth, height: newHeight)
-        panel.setFrame(newFrame, display: true, animate: animated)
-        viewModel.saveWindowOrigin(newFrame.origin)
+        let bounds = containerView.bounds
+        glassBackdropView.frame = bounds
+        hostingView.frame = bounds
+        if #available(macOS 26.0, *), let glassView = glassBackdropView as? NSGlassEffectView {
+            glassView.contentView?.frame = glassView.bounds
+        }
     }
 
     private func resolveInitialOrigin(size: NSSize) -> NSPoint {
@@ -3181,9 +3957,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 // MARK: - Entry Point
 
 let args = CommandLine.arguments
+var previewLanguage: AppLanguage = .en
+if let langIndex = args.firstIndex(of: "--lang"), langIndex + 1 < args.count {
+    if let parsed = AppLanguage(rawValue: args[langIndex + 1].lowercased()) {
+        previewLanguage = parsed
+    } else {
+        fputs("Warning: unknown --lang value '\(args[langIndex + 1])', defaulting to 'en'\n", stderr)
+    }
+}
+
 if let flagIndex = args.firstIndex(of: "--render-preview") {
     guard flagIndex + 1 < args.count else {
-        fputs("Usage: RAMWidget --render-preview <output.png>\n", stderr)
+        fputs("Usage: RAMWidget [--lang en|zh|ja|ko] --render-preview <output.png>\n", stderr)
         exit(2)
     }
     let outputPath = args[flagIndex + 1]
@@ -3193,14 +3978,14 @@ if let flagIndex = args.firstIndex(of: "--render-preview") {
     }
     _ = NSApplication.shared
     let ok = MainActor.assumeIsolated {
-        PreviewRenderer.render(to: outputPath, cpuExpanded: false)
+        PreviewRenderer.render(to: outputPath, cpuExpanded: false, language: previewLanguage)
     }
     exit(ok ? 0 : 1)
 }
 
 if let flagIndex = args.firstIndex(of: "--render-preview-expanded") {
     guard flagIndex + 1 < args.count else {
-        fputs("Usage: RAMWidget --render-preview-expanded <output.png>\n", stderr)
+        fputs("Usage: RAMWidget [--lang en|zh|ja|ko] --render-preview-expanded <output.png>\n", stderr)
         exit(2)
     }
     let outputPath = args[flagIndex + 1]
@@ -3210,7 +3995,7 @@ if let flagIndex = args.firstIndex(of: "--render-preview-expanded") {
     }
     _ = NSApplication.shared
     let ok = MainActor.assumeIsolated {
-        PreviewRenderer.render(to: outputPath, cpuExpanded: true)
+        PreviewRenderer.render(to: outputPath, cpuExpanded: true, language: previewLanguage)
     }
     exit(ok ? 0 : 1)
 }

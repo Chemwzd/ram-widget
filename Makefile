@@ -18,9 +18,11 @@ uninstall:
 	@echo "==> Uninstalled $(APP_NAME)"
 
 preview: build
-	@./build/$(APP_NAME)/Contents/MacOS/RAMWidget --render-preview assets/preview.png
-	@./build/$(APP_NAME)/Contents/MacOS/RAMWidget --render-preview-expanded assets/preview-expanded.png
-	@echo "==> Rendered assets/preview.png and assets/preview-expanded.png"
+	@./build/$(APP_NAME)/Contents/MacOS/RAMWidget --lang en --render-preview assets/preview.png
+	@./build/$(APP_NAME)/Contents/MacOS/RAMWidget --lang en --render-preview-expanded assets/preview-expanded.png
+	@./build/$(APP_NAME)/Contents/MacOS/RAMWidget --lang zh --render-preview assets/preview-zh.png
+	@./build/$(APP_NAME)/Contents/MacOS/RAMWidget --lang zh --render-preview-expanded assets/preview-expanded-zh.png
+	@echo "==> Rendered EN and ZH preview assets"
 
 clean:
 	@rm -rf build

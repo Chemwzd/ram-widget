@@ -39,9 +39,9 @@ cat > "${STAGE_BUNDLE}/Contents/Info.plist" << EOF
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.2.4</string>
+    <string>1.3.0</string>
     <key>CFBundleVersion</key>
-    <string>7</string>
+    <string>8</string>
     <key>RAMWidgetCommit</key>
     <string>${COMMIT_SHA}</string>
     <key>LSUIElement</key>
