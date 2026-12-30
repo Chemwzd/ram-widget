@@ -2,7 +2,7 @@
 
 [![macOS](https://img.shields.io/badge/macOS-14%2B-000000?logo=apple&logoColor=white)](https://www.apple.com/macos/)
 [![Swift](https://img.shields.io/badge/Swift-5-F05138?logo=swift&logoColor=white)](https://www.swift.org/)
-[![Version](https://img.shields.io/badge/version-1.3.0-brightgreen.svg)](https://github.com/Chemwzd/ram-widget)
+[![Version](https://img.shields.io/badge/version-1.4.0-brightgreen.svg)](https://github.com/Chemwzd/ram-widget)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 轻量级原生 macOS 液态玻璃桌面监控小组件，实时显示 **CPU / GPU 使用率**（支持展开每颗核心负载）、**核心温度传感**、与「活动监视器」口径一致的 **RAM 分项明细** 与 **按应用聚合的占用排行**。基于 Swift / SwiftUI / AppKit 构建，零第三方依赖，零扫盘。
@@ -29,6 +29,7 @@
   - macOS 26+ 使用原生 **`NSGlassEffectView`**（`.clear`）；macOS 14–15 使用带 `maskImage` 圆角遮罩的 **`NSVisualEffectView`**，同时适配浅色与深色模式。
   - 关闭矩形窗口阴影（`hasShadow = false`），彻底消除卡片底层隐约的透明方框。
   - 支持 **`0%`（完全不透明）到 `100%`（完全透明）** 的丝滑无跳变过渡调节（默认 `65%`）：提供 5 档菜单预设与右上角 **`◐`** 实时滑块条。
+- **UI 与字体等比例缩放（`100%–300%`）**：支持将整体布局、字号、图标、圆角和间距从 **100%（默认）** 等比例放大至 **300%**，可通过右键菜单 6 档预设（`100%`、`125%`、`150%`、`200%`、`250%`、`300%`）或顶部栏 **`Aa`** 实时滑块调节。
 - **多语言支持**：内置 **English（默认）/ 简体中文 / 日本語 / 한국어**，可在菜单 **语言 (Language)** 中即时切换并记住偏好。
 - **一键在线更新**：点击顶部栏 `↻` 按钮（或菜单 → **一键更新到最新版**），按需检查 GitHub `main` 分支最新提交、下载源码包、在临时目录编译并签名，使用带回滚保护的原子替换方式更新并自动重启。
 - **流畅拖拽与低开销**：按住卡片任意位置即可拖动（自动放行滑块控件），贴合桌面层并跨所有桌面空间显示，不占用 Dock 图标（`LSUIElement`），不扫盘、无后台联网。
@@ -55,7 +56,7 @@ make uninstall
 
 ## 交互与配置
 
-右键卡片任意位置或点击右上角 `⋯` 图标即可打开菜单（点击 `◐` 快速开关透明度滑块）：
+右键卡片任意位置或点击右上角 `⋯` 图标即可打开菜单（点击 `Aa` 快速开关缩放滑块，点击 `◐` 快速开关透明度滑块）：
 
 | 选项 | 可选值 | 默认值 |
 | --- | --- | --- |
@@ -64,6 +65,7 @@ make uninstall
 | 温度传感 | 显示 / 隐藏 | 显示 |
 | 硬盘空间 | 显示 / 隐藏 | 显示 |
 | 玻璃透明度 | 5 档预设（`0%`、`30%`、`65%`、`85%`、`100%`）与实时滑块（`0%` 不透明 → `100%` 全透明） | `65%` |
+| 缩放比例 | 6 档预设（`100%`、`125%`、`150%`、`200%`、`250%`、`300%`）与实时滑块（`100%–300%`） | `100%` |
 | 聚合模式 | 按应用合并 / 按进程显示 | 按应用合并 |
 | 显示数量 | 前 5 / 8 / 12 项 | 前 8 项 |
 | 刷新间隔 | 2 秒 / 3 秒 / 5 秒 / 10 秒 | 3 秒 |

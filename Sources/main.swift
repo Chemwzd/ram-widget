@@ -57,6 +57,24 @@ struct L10n {
         }
     }
 
+    var scaleTooltip: String {
+        switch language {
+        case .en: return "Adjust UI scale (100%–300%)"
+        case .zh: return "调节组件缩放比例 (100%–300%)"
+        case .ja: return "表示倍率を調整 (100%–300%)"
+        case .ko: return "크기 배율 조절 (100%–300%)"
+        }
+    }
+
+    var scaleLabel: String {
+        switch language {
+        case .en: return "Scale"
+        case .zh: return "缩放"
+        case .ja: return "倍率"
+        case .ko: return "배율"
+        }
+    }
+
     var sliderTooltip: String {
         switch language {
         case .en: return "0% opaque → 100% transparent"
@@ -434,6 +452,24 @@ struct L10n {
         case .zh: return visible ? "隐藏透明度滑块" : "调节玻璃透明度滑块…"
         case .ja: return visible ? "透明度スライダーを隠す" : "透明度スライダーを調整…"
         case .ko: return visible ? "투명도 슬라이더 숨기기" : "투명도 슬라이더 조절…"
+        }
+    }
+
+    var menuScale: String {
+        switch language {
+        case .en: return "Scale"
+        case .zh: return "缩放比例"
+        case .ja: return "表示倍率"
+        case .ko: return "크기 배율"
+        }
+    }
+
+    func menuScaleSliderToggle(visible: Bool) -> String {
+        switch language {
+        case .en: return visible ? "Hide Scale Slider" : "Adjust Scale Slider…"
+        case .zh: return visible ? "隐藏缩放滑块" : "调节缩放滑块…"
+        case .ja: return visible ? "倍率スライダーを隠す" : "倍率スライダーを調整…"
+        case .ko: return visible ? "배율 슬라이더 숨기기" : "배율 슬라이더 조절…"
         }
     }
 
@@ -2177,12 +2213,15 @@ final class RAMMonitorViewModel: ObservableObject {
         static let showTemperatures = "showTemperatures"
         static let showDisk = "showDisk"
         static let glassTransparency = "glassTransparency"
+        static let uiScale = "uiScale"
         static let windowX = "windowX"
         static let windowY = "windowY"
     }
 
     static let glassTransparencyRange: ClosedRange<Double> = 0.0...1.0
     static let glassPresetValues: [Double] = [0.00, 0.30, 0.65, 0.85, 1.00]
+    static let uiScaleRange: ClosedRange<Double> = 1.0...3.0
+    static let uiScalePresetValues: [Double] = [1.00, 1.25, 1.50, 2.00, 2.50, 3.00]
 
     var l10n: L10n { L10n(language: language) }
 
@@ -2271,8 +2310,32 @@ final class RAMMonitorViewModel: ObservableObject {
             onAppearanceConfigChanged?()
         }
     }
+    @Published var uiScale: Double {
+        didSet {
+            let clamped = min(Self.uiScaleRange.upperBound, max(Self.uiScaleRange.lowerBound, uiScale))
+            if clamped != uiScale {
+                uiScale = clamped
+                return
+            }
+            guard !isPreview else { return }
+            defaults.set(uiScale, forKey: PrefKey.uiScale)
+            onScaleChanged?()
+        }
+    }
     @Published var showGlassSlider: Bool = false {
         didSet {
+            if showGlassSlider && showScaleSlider {
+                showScaleSlider = false
+            }
+            guard !isPreview else { return }
+            onLayoutConfigChanged?()
+        }
+    }
+    @Published var showScaleSlider: Bool = false {
+        didSet {
+            if showScaleSlider && showGlassSlider {
+                showGlassSlider = false
+            }
             guard !isPreview else { return }
             onLayoutConfigChanged?()
         }
@@ -2288,6 +2351,7 @@ final class RAMMonitorViewModel: ObservableObject {
     var onWindowConfigChanged: (() -> Void)?
     var onLayoutConfigChanged: (() -> Void)?
     var onAppearanceConfigChanged: (() -> Void)?
+    var onScaleChanged: (() -> Void)?
 
     let isPreview: Bool
     private let defaults = UserDefaults.standard
@@ -2299,7 +2363,7 @@ final class RAMMonitorViewModel: ObservableObject {
     private var iconCache: [String: NSImage] = [:]
     private let genericIcon: NSImage = {
         let icon = NSWorkspace.shared.icon(for: .applicationBundle)
-        icon.size = NSSize(width: 16, height: 16)
+        icon.size = NSSize(width: 64, height: 64)
         return icon
     }()
 
@@ -2308,7 +2372,8 @@ final class RAMMonitorViewModel: ObservableObject {
         previewIcons: [String: NSImage] = [:],
         previewCPUExpanded: Bool = false,
         previewGlassTransparency: Double = 0.65,
-        previewLanguage: AppLanguage = .en
+        previewLanguage: AppLanguage = .en,
+        previewUIScale: Double = 1.0
     ) {
         if let previewSnapshot = previewSnapshot {
             self.isPreview = true
@@ -2324,7 +2389,9 @@ final class RAMMonitorViewModel: ObservableObject {
             self.showTemperatures = !previewSnapshot.temperatures.isEmpty
             self.showDisk = previewSnapshot.disk.available
             self.glassTransparency = previewGlassTransparency
+            self.uiScale = min(Self.uiScaleRange.upperBound, max(Self.uiScaleRange.lowerBound, previewUIScale))
             self.showGlassSlider = false
+            self.showScaleSlider = false
             self.launchAtLogin = true
             self.snapshot = previewSnapshot
             self.iconCache = previewIcons
@@ -2377,6 +2444,13 @@ final class RAMMonitorViewModel: ObservableObject {
             self.glassTransparency = 0.65
         }
 
+        if defaults.object(forKey: PrefKey.uiScale) != nil {
+            let savedScale = defaults.double(forKey: PrefKey.uiScale)
+            self.uiScale = min(Self.uiScaleRange.upperBound, max(Self.uiScaleRange.lowerBound, savedScale))
+        } else {
+            self.uiScale = 1.0
+        }
+
         refreshNow()
         restartTimer()
     }
@@ -2409,7 +2483,7 @@ final class RAMMonitorViewModel: ObservableObject {
             return cached
         }
         let img = NSWorkspace.shared.icon(forFile: path)
-        img.size = NSSize(width: 16, height: 16)
+        img.size = NSSize(width: 64, height: 64)
         if iconCache.count > 64 {
             let activePaths = Set(snapshot.topItems.compactMap(\.iconPath))
             iconCache = iconCache.filter { activePaths.contains($0.key) }
@@ -2519,6 +2593,9 @@ final class RAMMonitorViewModel: ObservableObject {
         if showGlassSlider {
             h += 38
         }
+        if showScaleSlider {
+            h += 38
+        }
         if updateState != .idle {
             h += 34
         }
@@ -2532,7 +2609,7 @@ final class RAMMonitorViewModel: ObservableObject {
                 h += 18
             }
         }
-        return h
+        return ceil(h * CGFloat(uiScale))
     }
 }
 
@@ -2542,8 +2619,27 @@ struct RAMWidgetView: View {
     @ObservedObject var viewModel: RAMMonitorViewModel
     @Environment(\.colorScheme) private var colorScheme
 
-    static let widgetWidth: CGFloat = 324
-    static let cornerRadius: CGFloat = 22
+    static let baseWidgetWidth: CGFloat = 324
+    static let baseCornerRadius: CGFloat = 22
+
+    private var s: CGFloat {
+        CGFloat(min(RAMMonitorViewModel.uiScaleRange.upperBound, max(RAMMonitorViewModel.uiScaleRange.lowerBound, viewModel.uiScale)))
+    }
+    private func sc(_ value: CGFloat) -> CGFloat {
+        value * s
+    }
+    private var scaledWidth: CGFloat {
+        ceil(Self.baseWidgetWidth * s)
+    }
+    private var scaledCornerRadius: CGFloat {
+        Self.baseCornerRadius * s
+    }
+    private var adaptiveControlSize: ControlSize {
+        if s >= 2.1 { return .large }
+        if s >= 1.45 { return .regular }
+        if s >= 1.15 { return .small }
+        return .mini
+    }
 
     private var l10n: L10n { viewModel.l10n }
     private var snap: RAMSnapshot { viewModel.snapshot }
@@ -2578,11 +2674,15 @@ struct RAMWidgetView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
+        VStack(alignment: .leading, spacing: sc(9)) {
             topBarView
 
             if viewModel.updateState != .idle {
                 updateBannerView
+            }
+
+            if viewModel.showScaleSlider {
+                scaleSliderBarView
             }
 
             if viewModel.showGlassSlider {
@@ -2614,8 +2714,8 @@ struct RAMWidgetView: View {
             rankingHeaderView
             rankingListView
         }
-        .padding(13)
-        .frame(width: Self.widgetWidth, alignment: .topLeading)
+        .padding(sc(13))
+        .frame(width: scaledWidth, alignment: .topLeading)
         .background(cardGlassSurface)
         .overlay(cardGlassRim)
         .contextMenu {
@@ -2626,16 +2726,16 @@ struct RAMWidgetView: View {
     private var cardGlassSurface: some View {
         ZStack {
             if colorScheme == .dark {
-                RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
+                RoundedRectangle(cornerRadius: scaledCornerRadius, style: .continuous)
                     .fill(Color(red: 0.11, green: 0.12, blue: 0.15).opacity(veilOpacity))
             } else {
-                RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
+                RoundedRectangle(cornerRadius: scaledCornerRadius, style: .continuous)
                     .fill(Color(nsColor: .windowBackgroundColor).opacity(veilOpacity))
-                RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
+                RoundedRectangle(cornerRadius: scaledCornerRadius, style: .continuous)
                     .fill(Color.white.opacity(veilOpacity * 0.45))
             }
 
-            RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
+            RoundedRectangle(cornerRadius: scaledCornerRadius, style: .continuous)
                 .fill(
                     LinearGradient(
                         colors: [
@@ -2664,10 +2764,10 @@ struct RAMWidgetView: View {
                 Color.black.opacity(0.06 * rimStrength),
                 Color.white.opacity(0.45 * rimStrength),
             ]
-        return RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
+        return RoundedRectangle(cornerRadius: scaledCornerRadius, style: .continuous)
             .stroke(
                 LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing),
-                lineWidth: 1.0
+                lineWidth: max(1.0, 1.0 * s)
             )
             .allowsHitTesting(false)
     }
@@ -2675,40 +2775,40 @@ struct RAMWidgetView: View {
     private var glassDivider: some View {
         Rectangle()
             .fill(Color.primary.opacity(0.11))
-            .frame(height: 0.6)
+            .frame(height: max(0.6, 0.6 * s))
     }
 
     private var topBarView: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: sc(6)) {
             Image(systemName: "waveform.path.ecg")
-                .font(.system(size: 11.5, weight: .semibold))
+                .font(.system(size: sc(11.5), weight: .semibold))
                 .foregroundStyle(.secondary)
 
             Text(l10n.appTitle)
-                .font(.system(size: 12, weight: .semibold))
+                .font(.system(size: sc(12), weight: .semibold))
 
             if viewModel.positionLocked {
                 Image(systemName: "lock.fill")
-                    .font(.system(size: 9))
+                    .font(.system(size: sc(9)))
                     .foregroundStyle(.secondary)
             }
 
-            Spacer(minLength: 4)
+            Spacer(minLength: sc(4))
 
             if !viewModel.isPreview {
                 if viewModel.updateState.isBusy {
                     ProgressView()
                         .controlSize(.mini)
-                        .scaleEffect(0.65)
-                        .frame(width: 18, height: 18)
+                        .scaleEffect(0.65 * s)
+                        .frame(width: sc(18), height: sc(18))
                 } else {
                     Button {
                         viewModel.triggerUpdate(force: false)
                     } label: {
                         Image(systemName: "arrow.triangle.2.circlepath")
-                            .font(.system(size: 11, weight: .medium))
+                            .font(.system(size: sc(11), weight: .medium))
                             .foregroundStyle(.secondary)
-                            .frame(width: 18, height: 18)
+                            .frame(width: sc(18), height: sc(18))
                     }
                     .buttonStyle(.plain)
                     .help(l10n.updateTooltip(version: AppUpdater.currentVersion))
@@ -2716,13 +2816,26 @@ struct RAMWidgetView: View {
 
                 Button {
                     withAnimation(.easeInOut(duration: 0.18)) {
+                        viewModel.showScaleSlider.toggle()
+                    }
+                } label: {
+                    Image(systemName: "textformat.size")
+                        .font(.system(size: sc(11), weight: .medium))
+                        .foregroundStyle(viewModel.showScaleSlider ? Color.primary : Color.secondary)
+                        .frame(width: sc(20), height: sc(18))
+                }
+                .buttonStyle(.plain)
+                .help(l10n.scaleTooltip)
+
+                Button {
+                    withAnimation(.easeInOut(duration: 0.18)) {
                         viewModel.showGlassSlider.toggle()
                     }
                 } label: {
                     Image(systemName: "circle.lefthalf.filled")
-                        .font(.system(size: 11.5, weight: .medium))
+                        .font(.system(size: sc(11.5), weight: .medium))
                         .foregroundStyle(viewModel.showGlassSlider ? Color.primary : Color.secondary)
-                        .frame(width: 20, height: 18)
+                        .frame(width: sc(20), height: sc(18))
                 }
                 .buttonStyle(.plain)
                 .help(l10n.transparencyTooltip)
@@ -2731,7 +2844,7 @@ struct RAMWidgetView: View {
                     widgetMenuContent
                 } label: {
                     Image(systemName: "ellipsis.circle")
-                        .font(.system(size: 12, weight: .medium))
+                        .font(.system(size: sc(12), weight: .medium))
                         .foregroundStyle(.secondary)
                 }
                 .menuStyle(.borderlessButton)
@@ -2739,13 +2852,16 @@ struct RAMWidgetView: View {
                 .fixedSize()
             } else {
                 Image(systemName: "arrow.triangle.2.circlepath")
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.system(size: sc(11), weight: .medium))
+                    .foregroundStyle(.secondary)
+                Image(systemName: "textformat.size")
+                    .font(.system(size: sc(11), weight: .medium))
                     .foregroundStyle(.secondary)
                 Image(systemName: "circle.lefthalf.filled")
-                    .font(.system(size: 11.5, weight: .medium))
+                    .font(.system(size: sc(11.5), weight: .medium))
                     .foregroundStyle(.secondary)
                 Image(systemName: "ellipsis.circle")
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.system(size: sc(12), weight: .medium))
                     .foregroundStyle(.secondary)
                     .fixedSize()
             }
@@ -2753,56 +2869,56 @@ struct RAMWidgetView: View {
     }
 
     private var updateBannerView: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: sc(6)) {
             switch viewModel.updateState {
             case .checking, .downloading, .building, .restarting:
                 ProgressView()
                     .controlSize(.mini)
-                    .scaleEffect(0.7)
-                    .frame(width: 12, height: 12)
+                    .scaleEffect(0.7 * s)
+                    .frame(width: sc(12), height: sc(12))
                 Text(l10n.updateStatusText(viewModel.updateState))
-                    .font(.system(size: 10, weight: .medium))
+                    .font(.system(size: sc(10), weight: .medium))
                     .lineLimit(1)
-                Spacer(minLength: 2)
+                Spacer(minLength: sc(2))
 
             case .upToDate:
                 Image(systemName: "checkmark.circle.fill")
-                    .font(.system(size: 10.5))
+                    .font(.system(size: sc(10.5)))
                     .foregroundStyle(.green)
                 Text(l10n.updateStatusText(viewModel.updateState))
-                    .font(.system(size: 10, weight: .medium))
+                    .font(.system(size: sc(10), weight: .medium))
                     .lineLimit(1)
-                Spacer(minLength: 2)
+                Spacer(minLength: sc(2))
                 Button(l10n.reinstallButton) {
                     viewModel.triggerUpdate(force: true)
                 }
-                .font(.system(size: 9.5, weight: .medium))
+                .font(.system(size: sc(9.5), weight: .medium))
                 .buttonStyle(.plain)
-                .padding(.horizontal, 5.5)
-                .padding(.vertical, 1.5)
+                .padding(.horizontal, sc(5.5))
+                .padding(.vertical, sc(1.5))
                 .background(Capsule().fill(Color.primary.opacity(0.10)))
                 Button {
                     viewModel.dismissUpdateBanner()
                 } label: {
                     Image(systemName: "xmark")
-                        .font(.system(size: 8.5, weight: .bold))
+                        .font(.system(size: sc(8.5), weight: .bold))
                         .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
 
             case .failed(let msg):
                 Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 10.5))
+                    .font(.system(size: sc(10.5)))
                     .foregroundStyle(.orange)
                 Text(msg)
-                    .font(.system(size: 9.5, weight: .medium))
+                    .font(.system(size: sc(9.5), weight: .medium))
                     .lineLimit(2)
-                Spacer(minLength: 2)
+                Spacer(minLength: sc(2))
                 Button {
                     viewModel.dismissUpdateBanner()
                 } label: {
                     Image(systemName: "xmark")
-                        .font(.system(size: 8.5, weight: .bold))
+                        .font(.system(size: sc(8.5), weight: .bold))
                         .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
@@ -2811,28 +2927,65 @@ struct RAMWidgetView: View {
                 EmptyView()
             }
         }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 5)
-        .background(innerRoundedBackground(cornerRadius: 10, highlighted: false))
+        .padding(.horizontal, sc(9))
+        .padding(.vertical, sc(5))
+        .background(innerRoundedBackground(cornerRadius: sc(10), highlighted: false))
     }
 
-    private var glassSliderBarView: some View {
-        HStack(spacing: 7) {
-            Text(l10n.transparencyLabel)
+    private var scaleSliderBarView: some View {
+        // Keep controls fixed-size and left-aligned so dragging never shifts the bar under the cursor
+        HStack(spacing: 6) {
+            Text(l10n.scaleLabel)
                 .font(.system(size: 10, weight: .medium))
                 .foregroundStyle(.secondary)
 
-            Slider(value: $viewModel.glassTransparency, in: RAMMonitorViewModel.glassTransparencyRange)
-                .controlSize(.mini)
-                .help(l10n.sliderTooltip)
+            Button {
+                let stepped = ((viewModel.uiScale * 20).rounded() / 20) - 0.25
+                viewModel.uiScale = max(RAMMonitorViewModel.uiScaleRange.lowerBound, stepped)
+            } label: {
+                Image(systemName: "minus")
+                    .font(.system(size: 9, weight: .bold))
+                    .frame(width: 16, height: 16)
+                    .background(Circle().fill(Color.primary.opacity(0.10)))
+            }
+            .buttonStyle(.plain)
+            .disabled(viewModel.uiScale <= RAMMonitorViewModel.uiScaleRange.lowerBound + 0.001)
 
-            Text("\(Int((viewModel.glassTransparency * 100).rounded()))%")
+            Slider(value: $viewModel.uiScale, in: RAMMonitorViewModel.uiScaleRange, step: 0.05)
+                .controlSize(.mini)
+                .frame(width: 96)
+                .help(l10n.scaleTooltip)
+
+            Button {
+                let stepped = ((viewModel.uiScale * 20).rounded() / 20) + 0.25
+                viewModel.uiScale = min(RAMMonitorViewModel.uiScaleRange.upperBound, stepped)
+            } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 9, weight: .bold))
+                    .frame(width: 16, height: 16)
+                    .background(Circle().fill(Color.primary.opacity(0.10)))
+            }
+            .buttonStyle(.plain)
+            .disabled(viewModel.uiScale >= RAMMonitorViewModel.uiScaleRange.upperBound - 0.001)
+
+            Text("\(Int((viewModel.uiScale * 100).rounded()))%")
                 .font(.system(size: 10, weight: .semibold).monospacedDigit())
-                .frame(width: 34, alignment: .trailing)
+                .frame(width: 36, alignment: .trailing)
+
+            if viewModel.uiScale > 1.01 {
+                Button("100%") {
+                    viewModel.uiScale = 1.0
+                }
+                .font(.system(size: 9.5, weight: .medium).monospacedDigit())
+                .buttonStyle(.plain)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 2)
+                .background(Capsule().fill(Color.primary.opacity(0.09)))
+            }
 
             Button(l10n.doneButton) {
                 withAnimation(.easeInOut(duration: 0.18)) {
-                    viewModel.showGlassSlider = false
+                    viewModel.showScaleSlider = false
                 }
             }
             .font(.system(size: 10, weight: .medium))
@@ -2844,11 +2997,43 @@ struct RAMWidgetView: View {
         .padding(.horizontal, 9)
         .padding(.vertical, 5)
         .background(innerRoundedBackground(cornerRadius: 10, highlighted: false))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .help(l10n.scaleTooltip)
+    }
+
+    private var glassSliderBarView: some View {
+        HStack(spacing: sc(7)) {
+            Text(l10n.transparencyLabel)
+                .font(.system(size: sc(10), weight: .medium))
+                .foregroundStyle(.secondary)
+
+            Slider(value: $viewModel.glassTransparency, in: RAMMonitorViewModel.glassTransparencyRange)
+                .controlSize(adaptiveControlSize)
+                .help(l10n.sliderTooltip)
+
+            Text("\(Int((viewModel.glassTransparency * 100).rounded()))%")
+                .font(.system(size: sc(10), weight: .semibold).monospacedDigit())
+                .frame(width: sc(34), alignment: .trailing)
+
+            Button(l10n.doneButton) {
+                withAnimation(.easeInOut(duration: 0.18)) {
+                    viewModel.showGlassSlider = false
+                }
+            }
+            .font(.system(size: sc(10), weight: .medium))
+            .buttonStyle(.plain)
+            .padding(.horizontal, sc(6))
+            .padding(.vertical, sc(2))
+            .background(Capsule().fill(Color.primary.opacity(0.11)))
+        }
+        .padding(.horizontal, sc(9))
+        .padding(.vertical, sc(5))
+        .background(innerRoundedBackground(cornerRadius: sc(10), highlighted: false))
         .help(l10n.sliderTooltip)
     }
 
     private var computeCardsRow: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: sc(8)) {
             cpuSummaryCard
             gpuSummaryCard
         }
@@ -2862,19 +3047,19 @@ struct RAMWidgetView: View {
                 }
             }
         } label: {
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 4) {
+            VStack(alignment: .leading, spacing: sc(5)) {
+                HStack(spacing: sc(4)) {
                     Image(systemName: "cpu")
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .font(.system(size: sc(10.5), weight: .semibold))
                         .foregroundStyle(.secondary)
                     Text("CPU")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.system(size: sc(11), weight: .semibold))
                     Image(systemName: viewModel.cpuExpanded ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 8.5, weight: .bold))
+                        .font(.system(size: sc(8.5), weight: .bold))
                         .foregroundStyle(.secondary)
-                    Spacer(minLength: 2)
+                    Spacer(minLength: sc(2))
                     Text(String(format: "%.0f%%", snap.cpu.totalUsage * 100))
-                        .font(.system(size: 12, weight: .bold).monospacedDigit())
+                        .font(.system(size: sc(12), weight: .bold).monospacedDigit())
                 }
 
                 GeometryReader { geo in
@@ -2882,25 +3067,25 @@ struct RAMWidgetView: View {
                     let uW = max(0, CGFloat(snap.cpu.userUsage) * w)
                     let sW = max(0, CGFloat(snap.cpu.systemUsage) * w)
                     ZStack(alignment: .leading) {
-                        RoundedRectangle(cornerRadius: 3, style: .continuous)
+                        RoundedRectangle(cornerRadius: sc(3), style: .continuous)
                             .fill(Color.primary.opacity(0.11))
                         HStack(spacing: 0) {
                             Rectangle().fill(Color.blue.opacity(0.92)).frame(width: uW)
                             Rectangle().fill(Color.orange.opacity(0.92)).frame(width: sW)
                         }
-                        .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: sc(3), style: .continuous))
                     }
                 }
-                .frame(height: 5)
+                .frame(height: sc(5))
 
                 Text(l10n.cpuSubtext(userPct: snap.cpu.userUsage * 100, sysPct: snap.cpu.systemUsage * 100))
-                    .font(.system(size: 9.5).monospacedDigit())
+                    .font(.system(size: sc(9.5)).monospacedDigit())
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.82)
             }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 7)
+            .padding(.horizontal, sc(9))
+            .padding(.vertical, sc(7))
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(innerCardBackground(highlighted: viewModel.cpuExpanded))
             .contentShape(Rectangle())
@@ -2910,25 +3095,25 @@ struct RAMWidgetView: View {
     }
 
     private var gpuSummaryCard: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 4) {
+        VStack(alignment: .leading, spacing: sc(5)) {
+            HStack(spacing: sc(4)) {
                 Image(systemName: "cube.transparent")
-                    .font(.system(size: 10.5, weight: .semibold))
+                    .font(.system(size: sc(10.5), weight: .semibold))
                     .foregroundStyle(.secondary)
                 Text("GPU")
-                    .font(.system(size: 11, weight: .semibold))
-                Spacer(minLength: 2)
+                    .font(.system(size: sc(11), weight: .semibold))
+                Spacer(minLength: sc(2))
                 Text(snap.gpu.available ? String(format: "%.0f%%", snap.gpu.deviceUtilization * 100) : "—")
-                    .font(.system(size: 12, weight: .bold).monospacedDigit())
+                    .font(.system(size: sc(12), weight: .bold).monospacedDigit())
             }
 
             GeometryReader { geo in
                 let w = geo.size.width
                 let ratio = snap.gpu.available ? snap.gpu.deviceUtilization : 0
                 ZStack(alignment: .leading) {
-                    RoundedRectangle(cornerRadius: 3, style: .continuous)
+                    RoundedRectangle(cornerRadius: sc(3), style: .continuous)
                         .fill(Color.primary.opacity(0.11))
-                    RoundedRectangle(cornerRadius: 3, style: .continuous)
+                    RoundedRectangle(cornerRadius: sc(3), style: .continuous)
                         .fill(
                             LinearGradient(
                                 colors: [Color.teal.opacity(0.9), Color.cyan.opacity(0.9)],
@@ -2939,36 +3124,36 @@ struct RAMWidgetView: View {
                         .frame(width: max(0, CGFloat(ratio) * w))
                 }
             }
-            .frame(height: 5)
+            .frame(height: sc(5))
 
             if snap.gpu.available {
                 if snap.gpu.inUseMemoryBytes > 0 {
                     Text(l10n.gpuSubtextWithMem(renderPct: snap.gpu.rendererUtilization * 100, mem: MemoryFormatter.formatCompactGB(snap.gpu.inUseMemoryBytes)))
-                        .font(.system(size: 9.5).monospacedDigit())
+                        .font(.system(size: sc(9.5)).monospacedDigit())
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.82)
                 } else {
                     Text(l10n.gpuSubtextWithTiler(renderPct: snap.gpu.rendererUtilization * 100, tilerPct: snap.gpu.tilerUtilization * 100))
-                        .font(.system(size: 9.5).monospacedDigit())
+                        .font(.system(size: sc(9.5)).monospacedDigit())
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.82)
                 }
             } else {
                 Text(l10n.unavailable)
-                    .font(.system(size: 9.5))
+                    .font(.system(size: sc(9.5)))
                     .foregroundStyle(.secondary)
             }
         }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 7)
+        .padding(.horizontal, sc(9))
+        .padding(.vertical, sc(7))
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(innerCardBackground(highlighted: false))
     }
 
     private func innerCardBackground(highlighted: Bool) -> some View {
-        innerRoundedBackground(cornerRadius: 12, highlighted: highlighted)
+        innerRoundedBackground(cornerRadius: sc(12), highlighted: highlighted)
     }
 
     private func innerRoundedBackground(cornerRadius: CGFloat, highlighted: Bool) -> some View {
@@ -2976,46 +3161,46 @@ struct RAMWidgetView: View {
         return ZStack {
             if colorScheme == .dark {
                 shape.fill(Color.white.opacity((highlighted ? 0.13 : 0.075) * subCardScale))
-                shape.stroke(Color.white.opacity((highlighted ? 0.26 : 0.14) * subCardScale), lineWidth: 0.6)
+                shape.stroke(Color.white.opacity((highlighted ? 0.26 : 0.14) * subCardScale), lineWidth: max(0.6, 0.6 * s))
             } else {
                 shape.fill(Color.white.opacity((highlighted ? 0.48 : 0.34) * subCardScale))
-                shape.stroke(Color.white.opacity(0.65 * subCardScale), lineWidth: 0.6)
-                shape.stroke(Color.black.opacity(0.06 * subCardScale), lineWidth: 0.5)
+                shape.stroke(Color.white.opacity(0.65 * subCardScale), lineWidth: max(0.6, 0.6 * s))
+                shape.stroke(Color.black.opacity(0.06 * subCardScale), lineWidth: max(0.5, 0.5 * s))
             }
         }
     }
 
     private var cpuPerCorePanel: some View {
-        let columns = Array(repeating: GridItem(.flexible(), spacing: 5), count: 5)
-        return VStack(alignment: .leading, spacing: 7) {
+        let columns = Array(repeating: GridItem(.flexible(), spacing: sc(5)), count: 5)
+        return VStack(alignment: .leading, spacing: sc(7)) {
             ForEach(Array(snap.cpu.clusters.enumerated()), id: \.offset) { clusterIdx, cluster in
                 let clusterCores = snap.cpu.cores.filter { $0.clusterIndex == clusterIdx }
                 let avg = clusterCores.isEmpty ? 0 : (clusterCores.map(\.usage).reduce(0, +) / Double(clusterCores.count))
 
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 5) {
+                VStack(alignment: .leading, spacing: sc(4)) {
+                    HStack(spacing: sc(5)) {
                         Text(cluster.name)
-                            .font(.system(size: 10, weight: .semibold))
+                            .font(.system(size: sc(10), weight: .semibold))
                         Text(l10n.clusterCores(count: clusterCores.count))
-                            .font(.system(size: 9.5))
+                            .font(.system(size: sc(9.5)))
                             .foregroundStyle(.secondary)
                         Spacer()
                         Text(l10n.clusterAvg(pct: avg * 100))
-                            .font(.system(size: 9.5, weight: .medium).monospacedDigit())
+                            .font(.system(size: sc(9.5), weight: .medium).monospacedDigit())
                             .foregroundStyle(.secondary)
                     }
 
-                    LazyVGrid(columns: columns, spacing: 4) {
+                    LazyVGrid(columns: columns, spacing: sc(4)) {
                         ForEach(clusterCores) { core in
                             let tone = LoadStyle.color(for: core.usage)
-                            VStack(alignment: .leading, spacing: 2.5) {
-                                HStack(spacing: 1) {
+                            VStack(alignment: .leading, spacing: sc(2.5)) {
+                                HStack(spacing: sc(1)) {
                                     Text("C\(core.id + 1)")
-                                        .font(.system(size: 8.5, weight: .medium).monospacedDigit())
+                                        .font(.system(size: sc(8.5), weight: .medium).monospacedDigit())
                                         .foregroundStyle(.secondary)
                                     Spacer(minLength: 0)
                                     Text(String(format: "%.0f%%", core.usage * 100))
-                                        .font(.system(size: 8.5, weight: .semibold).monospacedDigit())
+                                        .font(.system(size: sc(8.5), weight: .semibold).monospacedDigit())
                                 }
 
                                 GeometryReader { geo in
@@ -3023,15 +3208,15 @@ struct RAMWidgetView: View {
                                         Capsule().fill(Color.primary.opacity(0.11))
                                         Capsule()
                                             .fill(tone.opacity(0.9))
-                                            .frame(width: max(2, geo.size.width * CGFloat(core.usage)))
+                                            .frame(width: max(sc(2), geo.size.width * CGFloat(core.usage)))
                                     }
                                 }
-                                .frame(height: 3)
+                                .frame(height: sc(3))
                             }
-                            .padding(.horizontal, 4.5)
-                            .padding(.vertical, 3.5)
+                            .padding(.horizontal, sc(4.5))
+                            .padding(.vertical, sc(3.5))
                             .background(
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                RoundedRectangle(cornerRadius: sc(6), style: .continuous)
                                     .fill(Color.white.opacity((colorScheme == .dark ? 0.055 : 0.28) * subCardScale))
                             )
                         }
@@ -3039,34 +3224,34 @@ struct RAMWidgetView: View {
                 }
             }
         }
-        .padding(8)
-        .background(innerRoundedBackground(cornerRadius: 12, highlighted: false))
+        .padding(sc(8))
+        .background(innerRoundedBackground(cornerRadius: sc(12), highlighted: false))
     }
 
     private var temperatureRowView: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: sc(6)) {
             ForEach(snap.temperatures) { sensor in
                 let tone = ThermalStyle.color(for: sensor.celsius)
-                HStack(spacing: 4) {
+                HStack(spacing: sc(4)) {
                     Circle()
                         .fill(tone)
-                        .frame(width: 5, height: 5)
-                    VStack(alignment: .leading, spacing: 0.5) {
+                        .frame(width: sc(5), height: sc(5))
+                    VStack(alignment: .leading, spacing: sc(0.5)) {
                         Text(l10n.sensorLabel(id: sensor.id, fallback: sensor.label))
-                            .font(.system(size: 8.5, weight: .medium))
+                            .font(.system(size: sc(8.5), weight: .medium))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                             .minimumScaleFactor(0.75)
                         Text(String(format: "%.0f°C", sensor.celsius))
-                            .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
+                            .font(.system(size: sc(10.5), weight: .semibold).monospacedDigit())
                             .lineLimit(1)
                     }
                     Spacer(minLength: 0)
                 }
-                .padding(.horizontal, 6.5)
-                .padding(.vertical, 4.5)
+                .padding(.horizontal, sc(6.5))
+                .padding(.vertical, sc(4.5))
                 .frame(maxWidth: .infinity)
-                .background(innerRoundedBackground(cornerRadius: 9, highlighted: false))
+                .background(innerRoundedBackground(cornerRadius: sc(9), highlighted: false))
             }
         }
     }
@@ -3074,30 +3259,30 @@ struct RAMWidgetView: View {
     private var diskSummaryCard: some View {
         let ratio = snap.disk.usedRatio
         let barColor: Color = ratio >= 0.90 ? .red : (ratio >= 0.75 ? .orange : .indigo)
-        return VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 5) {
+        return VStack(alignment: .leading, spacing: sc(5)) {
+            HStack(spacing: sc(5)) {
                 Image(systemName: "internaldrive")
-                    .font(.system(size: 10.5, weight: .semibold))
+                    .font(.system(size: sc(10.5), weight: .semibold))
                     .foregroundStyle(.secondary)
                 Text(l10n.diskTitle)
-                    .font(.system(size: 11, weight: .semibold))
-                Spacer(minLength: 4)
+                    .font(.system(size: sc(11), weight: .semibold))
+                Spacer(minLength: sc(4))
                 Text(l10n.diskSummary(used: MemoryFormatter.formatDisk(snap.disk.usedBytes), free: MemoryFormatter.formatDisk(snap.disk.freeBytes)))
-                    .font(.system(size: 9.5).monospacedDigit())
+                    .font(.system(size: sc(9.5)).monospacedDigit())
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.82)
                 Text(String(format: "%.0f%%", ratio * 100))
-                    .font(.system(size: 11.5, weight: .bold).monospacedDigit())
-                    .frame(minWidth: 28, alignment: .trailing)
+                    .font(.system(size: sc(11.5), weight: .bold).monospacedDigit())
+                    .frame(minWidth: sc(28), alignment: .trailing)
             }
 
             GeometryReader { geo in
                 let w = geo.size.width
                 ZStack(alignment: .leading) {
-                    RoundedRectangle(cornerRadius: 3, style: .continuous)
+                    RoundedRectangle(cornerRadius: sc(3), style: .continuous)
                         .fill(Color.primary.opacity(0.11))
-                    RoundedRectangle(cornerRadius: 3, style: .continuous)
+                    RoundedRectangle(cornerRadius: sc(3), style: .continuous)
                         .fill(
                             LinearGradient(
                                 colors: [barColor.opacity(0.88), (ratio >= 0.75 ? barColor : Color.blue).opacity(0.92)],
@@ -3108,43 +3293,43 @@ struct RAMWidgetView: View {
                         .frame(width: max(0, CGFloat(ratio) * w))
                 }
             }
-            .frame(height: 5)
+            .frame(height: sc(5))
         }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 7)
+        .padding(.horizontal, sc(9))
+        .padding(.vertical, sc(7))
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(innerCardBackground(highlighted: false))
     }
 
     private var ramHeaderView: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: sc(6)) {
             Image(systemName: "memorychip")
-                .font(.system(size: 12, weight: .semibold))
+                .font(.system(size: sc(12), weight: .semibold))
                 .foregroundStyle(.secondary)
 
             Text(l10n.memoryTitle)
-                .font(.system(size: 12.5, weight: .semibold))
+                .font(.system(size: sc(12.5), weight: .semibold))
 
-            HStack(spacing: 4) {
+            HStack(spacing: sc(4)) {
                 Circle()
                     .fill(snap.pressure.color)
-                    .frame(width: 5.5, height: 5.5)
+                    .frame(width: sc(5.5), height: sc(5.5))
                 Text(l10n.pressureLabel(snap.pressure))
-                    .font(.system(size: 9.5, weight: .medium))
+                    .font(.system(size: sc(9.5), weight: .medium))
             }
-            .padding(.horizontal, 5.5)
-            .padding(.vertical, 1.5)
+            .padding(.horizontal, sc(5.5))
+            .padding(.vertical, sc(1.5))
             .background(Capsule().fill(snap.pressure.color.opacity(0.18)))
 
-            Spacer(minLength: 4)
+            Spacer(minLength: sc(4))
 
             Text("\(MemoryFormatter.format(snap.usedBytes)) / \(MemoryFormatter.formatTotal(snap.totalBytes))")
-                .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+                .font(.system(size: sc(10.5), weight: .medium).monospacedDigit())
                 .foregroundStyle(.secondary)
 
             Text(String(format: "%.0f%%", usedPct * 100))
-                .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
-                .frame(minWidth: 28, alignment: .trailing)
+                .font(.system(size: sc(11.5), weight: .semibold).monospacedDigit())
+                .frame(minWidth: sc(28), alignment: .trailing)
         }
     }
 
@@ -3157,7 +3342,7 @@ struct RAMWidgetView: View {
             let compW = max(0, CGFloat(Double(snap.compressedBytes) / total) * w)
 
             ZStack(alignment: .leading) {
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                RoundedRectangle(cornerRadius: sc(4), style: .continuous)
                     .fill(Color.primary.opacity(0.11))
 
                 HStack(spacing: 0) {
@@ -3165,23 +3350,23 @@ struct RAMWidgetView: View {
                     Rectangle().fill(Color.orange.opacity(0.92)).frame(width: wiredW)
                     Rectangle().fill(Color.purple.opacity(0.92)).frame(width: compW)
                 }
-                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: sc(4), style: .continuous))
             }
         }
-        .frame(height: 7.5)
+        .frame(height: sc(7.5))
     }
 
     private var detailGridView: some View {
-        VStack(spacing: 4.5) {
-            HStack(spacing: 12) {
+        VStack(spacing: sc(4.5)) {
+            HStack(spacing: sc(12)) {
                 metricCell(color: .blue, label: l10n.ramApp, value: MemoryFormatter.format(snap.appBytes))
                 metricCell(color: .orange, label: l10n.ramWired, value: MemoryFormatter.format(snap.wiredBytes))
             }
-            HStack(spacing: 12) {
+            HStack(spacing: sc(12)) {
                 metricCell(color: .purple, label: l10n.ramCompressed, value: MemoryFormatter.format(snap.compressedBytes))
                 metricCell(color: .cyan, label: l10n.ramCached, value: MemoryFormatter.format(snap.cachedBytes))
             }
-            HStack(spacing: 12) {
+            HStack(spacing: sc(12)) {
                 metricCell(color: .green, label: l10n.ramFree, value: MemoryFormatter.format(snap.freeBytes))
                 metricCell(color: .pink, label: l10n.ramSwap, value: MemoryFormatter.format(snap.swapUsedBytes))
             }
@@ -3189,56 +3374,56 @@ struct RAMWidgetView: View {
     }
 
     private func metricCell(color: Color, label: String, value: String) -> some View {
-        HStack(spacing: 5) {
+        HStack(spacing: sc(5)) {
             Circle()
                 .fill(color)
-                .frame(width: 5.5, height: 5.5)
+                .frame(width: sc(5.5), height: sc(5.5))
             Text(label)
-                .font(.system(size: 10.5))
+                .font(.system(size: sc(10.5)))
                 .foregroundStyle(.secondary)
-            Spacer(minLength: 4)
+            Spacer(minLength: sc(4))
             Text(value)
-                .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+                .font(.system(size: sc(10.5), weight: .medium).monospacedDigit())
         }
         .frame(maxWidth: .infinity)
     }
 
     private var rankingHeaderView: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: sc(6)) {
             Text(l10n.rankingTitle)
-                .font(.system(size: 10.5, weight: .semibold))
+                .font(.system(size: sc(10.5), weight: .semibold))
                 .foregroundStyle(.secondary)
             Text(viewModel.groupByApp ? l10n.byAppTag : l10n.byProcessTag)
-                .font(.system(size: 9, weight: .medium))
+                .font(.system(size: sc(9), weight: .medium))
                 .foregroundStyle(.secondary)
-                .padding(.horizontal, 5)
-                .padding(.vertical, 1)
+                .padding(.horizontal, sc(5))
+                .padding(.vertical, sc(1))
                 .background(Capsule().fill(Color.primary.opacity(0.09)))
             Spacer()
         }
     }
 
     private var rankingListView: some View {
-        VStack(spacing: 4.5) {
+        VStack(spacing: sc(4.5)) {
             ForEach(Array(snap.topItems.prefix(viewModel.topCount))) { item in
-                HStack(spacing: 6) {
+                HStack(spacing: sc(6)) {
                     Image(nsImage: viewModel.icon(for: item))
                         .resizable()
                         .interpolation(.high)
-                        .frame(width: 15, height: 15)
+                        .frame(width: sc(15), height: sc(15))
 
-                    HStack(spacing: 4) {
+                    HStack(spacing: sc(4)) {
                         Text(item.name)
-                            .font(.system(size: 10.5))
+                            .font(.system(size: sc(10.5)))
                             .lineLimit(1)
                             .truncationMode(.tail)
 
                         if viewModel.groupByApp && item.processCount > 1 {
                             Text("×\(item.processCount)")
-                                .font(.system(size: 8.5, weight: .medium).monospacedDigit())
+                                .font(.system(size: sc(8.5), weight: .medium).monospacedDigit())
                                 .foregroundStyle(.secondary)
-                                .padding(.horizontal, 3.5)
-                                .padding(.vertical, 0.5)
+                                .padding(.horizontal, sc(3.5))
+                                .padding(.vertical, sc(0.5))
                                 .background(Capsule().fill(Color.primary.opacity(0.09)))
                         }
                     }
@@ -3250,16 +3435,16 @@ struct RAMWidgetView: View {
                             Capsule().fill(Color.primary.opacity(0.11))
                             Capsule()
                                 .fill(Color.blue.opacity(0.78))
-                                .frame(width: max(2, geo.size.width * CGFloat(ratio)))
+                                .frame(width: max(sc(2), geo.size.width * CGFloat(ratio)))
                         }
                     }
-                    .frame(width: 46, height: 3.5)
+                    .frame(width: sc(46), height: sc(3.5))
 
                     Text(MemoryFormatter.format(item.bytes))
-                        .font(.system(size: 10.5, weight: .medium).monospacedDigit())
-                        .frame(width: 56, alignment: .trailing)
+                        .font(.system(size: sc(10.5), weight: .medium).monospacedDigit())
+                        .frame(width: sc(56), alignment: .trailing)
                 }
-                .frame(height: 18)
+                .frame(height: sc(18))
             }
         }
     }
@@ -3315,6 +3500,24 @@ struct RAMWidgetView: View {
             Button(l10n.menuSliderToggle(visible: viewModel.showGlassSlider)) {
                 withAnimation(.easeInOut(duration: 0.18)) {
                     viewModel.showGlassSlider.toggle()
+                }
+            }
+        }
+
+        Menu(l10n.menuScale) {
+            ForEach(RAMMonitorViewModel.uiScalePresetValues, id: \.self) { value in
+                Button {
+                    viewModel.uiScale = value
+                } label: {
+                    let isSelected = abs(viewModel.uiScale - value) < 0.02
+                    let pct = Int((value * 100).rounded())
+                    Text(l10n.menuToggleLabel(enabled: isSelected, text: "\(pct)%"))
+                }
+            }
+            Divider()
+            Button(l10n.menuScaleSliderToggle(visible: viewModel.showScaleSlider)) {
+                withAnimation(.easeInOut(duration: 0.18)) {
+                    viewModel.showScaleSlider.toggle()
                 }
             }
         }
@@ -3408,12 +3611,12 @@ struct RAMWidgetView: View {
 
 enum PreviewRenderer {
     private static func makeDemoIcon(symbol: String, startColor: NSColor, endColor: NSColor) -> NSImage {
-        let size = NSSize(width: 32, height: 32)
+        let size = NSSize(width: 96, height: 96)
         let image = NSImage(size: size)
         image.lockFocus()
 
         let rect = NSRect(origin: .zero, size: size)
-        let path = NSBezierPath(roundedRect: rect, xRadius: 8, yRadius: 8)
+        let path = NSBezierPath(roundedRect: rect, xRadius: 24, yRadius: 24)
         if let gradient = NSGradient(starting: startColor, ending: endColor) {
             gradient.draw(in: path, angle: -45)
         } else {
@@ -3421,7 +3624,7 @@ enum PreviewRenderer {
             path.fill()
         }
 
-        let config = NSImage.SymbolConfiguration(pointSize: 16, weight: .semibold)
+        let config = NSImage.SymbolConfiguration(pointSize: 48, weight: .semibold)
         if let sym = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
             .withSymbolConfiguration(config) {
             let tinted = NSImage(size: sym.size)
@@ -3442,12 +3645,12 @@ enum PreviewRenderer {
         }
 
         image.unlockFocus()
-        image.size = NSSize(width: 16, height: 16)
+        image.size = NSSize(width: 64, height: 64)
         return image
     }
 
     @MainActor
-    static func render(to outputPath: String, cpuExpanded: Bool = false, language: AppLanguage = .en) -> Bool {
+    static func render(to outputPath: String, cpuExpanded: Bool = false, language: AppLanguage = .en, scale: Double = 1.0) -> Bool {
         let icons: [String: NSImage] = [
             "demo:safari": makeDemoIcon(symbol: "safari", startColor: NSColor(calibratedRed: 0.16, green: 0.62, blue: 0.98, alpha: 1), endColor: NSColor(calibratedRed: 0.11, green: 0.36, blue: 0.89, alpha: 1)),
             "demo:xcode": makeDemoIcon(symbol: "hammer.fill", startColor: NSColor(calibratedRed: 0.14, green: 0.56, blue: 0.99, alpha: 1), endColor: NSColor(calibratedRed: 0.09, green: 0.32, blue: 0.78, alpha: 1)),
@@ -3459,15 +3662,21 @@ enum PreviewRenderer {
             "demo:terminal": makeDemoIcon(symbol: "terminal.fill", startColor: NSColor(calibratedRed: 0.26, green: 0.28, blue: 0.32, alpha: 1), endColor: NSColor(calibratedRed: 0.12, green: 0.13, blue: 0.16, alpha: 1)),
         ]
 
+        let clampedScale = min(RAMMonitorViewModel.uiScaleRange.upperBound, max(RAMMonitorViewModel.uiScaleRange.lowerBound, scale))
+        let s = CGFloat(clampedScale)
+        let cornerRadius = RAMWidgetView.baseCornerRadius * s
+
         let previewVM = RAMMonitorViewModel(
             previewSnapshot: .preview,
             previewIcons: icons,
             previewCPUExpanded: cpuExpanded,
             previewGlassTransparency: 0.65,
-            previewLanguage: language
+            previewLanguage: language,
+            previewUIScale: clampedScale
         )
 
-        let canvasHeight: CGFloat = cpuExpanded ? 830 : 650
+        let canvasWidth: CGFloat = ceil(460 * s)
+        let canvasHeight: CGFloat = ceil((cpuExpanded ? 830 : 650) * s)
         let canvas = ZStack {
             LinearGradient(
                 colors: [
@@ -3482,25 +3691,25 @@ enum PreviewRenderer {
                 ZStack {
                     Circle()
                         .fill(Color(red: 0.24, green: 0.50, blue: 0.98).opacity(0.40))
-                        .frame(width: 300, height: 300)
-                        .blur(radius: 64)
-                        .offset(x: -115, y: -180)
+                        .frame(width: 300 * s, height: 300 * s)
+                        .blur(radius: 64 * s)
+                        .offset(x: -115 * s, y: -180 * s)
                     Circle()
                         .fill(Color(red: 0.62, green: 0.28, blue: 0.92).opacity(0.36))
-                        .frame(width: 280, height: 280)
-                        .blur(radius: 64)
-                        .offset(x: 130, y: 120)
+                        .frame(width: 280 * s, height: 280 * s)
+                        .blur(radius: 64 * s)
+                        .offset(x: 130 * s, y: 120 * s)
                     Circle()
                         .fill(Color(red: 0.08, green: 0.72, blue: 0.76).opacity(0.28))
-                        .frame(width: 250, height: 250)
-                        .blur(radius: 58)
-                        .offset(x: -95, y: 210)
+                        .frame(width: 250 * s, height: 250 * s)
+                        .blur(radius: 58 * s)
+                        .offset(x: -95 * s, y: 210 * s)
                 }
             )
 
             RAMWidgetView(viewModel: previewVM)
                 .background(
-                    RoundedRectangle(cornerRadius: RAMWidgetView.cornerRadius, style: .continuous)
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                         .fill(
                             LinearGradient(
                                 colors: [
@@ -3513,10 +3722,10 @@ enum PreviewRenderer {
                             )
                         )
                 )
-                .clipShape(RoundedRectangle(cornerRadius: RAMWidgetView.cornerRadius, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
                 .environment(\.colorScheme, .dark)
         }
-        .frame(width: 460, height: canvasHeight)
+        .frame(width: canvasWidth, height: canvasHeight)
 
         let renderer = ImageRenderer(content: canvas)
         renderer.scale = 2.0
@@ -3746,8 +3955,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var hostingView: DraggableHostingView<RAMWidgetView>!
     private var spaceObserver: NSObjectProtocol?
     private let viewModel = RAMMonitorViewModel()
-    private let widgetWidth: CGFloat = RAMWidgetView.widgetWidth
-    private let cornerRadius: CGFloat = RAMWidgetView.cornerRadius
+    private var currentScale: CGFloat {
+        CGFloat(min(RAMMonitorViewModel.uiScaleRange.upperBound, max(RAMMonitorViewModel.uiScaleRange.lowerBound, viewModel.uiScale)))
+    }
+    private var currentWidth: CGFloat {
+        ceil(RAMWidgetView.baseWidgetWidth * currentScale)
+    }
+    private var currentCornerRadius: CGFloat {
+        RAMWidgetView.baseCornerRadius * currentScale
+    }
+    private var appliedCornerRadius: CGFloat = -1
 
     deinit {
         if let observer = spaceObserver {
@@ -3759,7 +3976,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         NSApp.setActivationPolicy(.accessory)
 
         let initialHeight = viewModel.estimatedHeight
-        let initialSize = NSSize(width: widgetWidth, height: initialHeight)
+        let initialWidth = currentWidth
+        let initialRadius = currentCornerRadius
+        let initialSize = NSSize(width: initialWidth, height: initialHeight)
         let initialOrigin = resolveInitialOrigin(size: initialSize)
 
         panel = DesktopWidgetWindow(
@@ -3790,7 +4009,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             // Keep style constant (.clear) with empty contentView so transparency fades smoothly with zero jumps
             let glassView = DraggableGlassEffectView(frame: NSRect(origin: .zero, size: initialSize))
             glassView.style = .clear
-            glassView.cornerRadius = cornerRadius
+            glassView.cornerRadius = initialRadius
             glassView.tintColor = nil
             glassView.autoresizingMask = [.width, .height]
             let emptyContent = DraggableContainerView(frame: glassView.bounds)
@@ -3804,10 +4023,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             effectView.material = .popover
             effectView.blendingMode = .behindWindow
             effectView.state = .active
-            effectView.maskImage = makeRoundedMaskImage(cornerRadius: cornerRadius)
+            effectView.maskImage = makeRoundedMaskImage(cornerRadius: initialRadius)
             effectView.autoresizingMask = [.width, .height]
             glassBackdropView = effectView
         }
+        appliedCornerRadius = initialRadius
 
         hostingView = DraggableHostingView(rootView: RAMWidgetView(viewModel: viewModel))
         hostingView.frame = containerView.bounds
@@ -3820,7 +4040,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         panel.contentView = containerView
         applyAppearanceConfig()
-        resizeKeepingTopRightAnchor(animated: false)
+        resizeWindow(animated: false)
         panel.orderFrontRegardless()
         applyWindowConfig()
         anchorToDesktopSpaceIfNeeded()
@@ -3839,10 +4059,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         viewModel.onAppearanceConfigChanged = { [weak self] in
             self?.applyAppearanceConfig()
         }
+        viewModel.onScaleChanged = { [weak self] in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.applyGlassCornerRadius()
+                self.resizeWindow(animated: false, preserveTopLeft: self.viewModel.showScaleSlider)
+            }
+        }
         viewModel.onLayoutConfigChanged = { [weak self] in
             DispatchQueue.main.async {
-                self?.resizeKeepingTopRightAnchor(animated: true)
+                guard let self = self else { return }
+                self.resizeWindow(animated: true, preserveTopLeft: self.viewModel.showScaleSlider)
             }
+        }
+    }
+
+    private func applyGlassCornerRadius() {
+        let targetRadius = currentCornerRadius
+        guard abs(appliedCornerRadius - targetRadius) >= 0.5 else { return }
+        appliedCornerRadius = targetRadius
+        if #available(macOS 26.0, *), let glassView = glassBackdropView as? NSGlassEffectView {
+            glassView.cornerRadius = targetRadius
+        } else if let effectView = glassBackdropView as? NSVisualEffectView {
+            effectView.maskImage = makeRoundedMaskImage(cornerRadius: targetRadius)
         }
     }
 
@@ -3911,16 +4150,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         glassBackdropView.alphaValue = CGFloat(backdropAlpha)
     }
 
-    private func resizeKeepingTopRightAnchor(animated: Bool) {
+    private func resizeWindow(animated: Bool, preserveTopLeft: Bool = false) {
         hostingView.invalidateIntrinsicContentSize()
         hostingView.layoutSubtreeIfNeeded()
+        let scale = currentScale
+        let targetWidth = currentWidth
         let fitted = ceil(hostingView.fittingSize.height)
-        let newHeight = max(220, fitted > 50 ? fitted : viewModel.estimatedHeight)
+        let minHeight = ceil(220 * scale)
+        let newHeight = max(minHeight, fitted > 50 * scale ? fitted : viewModel.estimatedHeight)
 
         let oldFrame = panel.frame
-        if abs(oldFrame.height - newHeight) >= 1.0 || abs(oldFrame.width - widgetWidth) >= 1.0 {
-            let newY = oldFrame.maxY - newHeight
-            let newFrame = NSRect(x: oldFrame.origin.x, y: newY, width: widgetWidth, height: newHeight)
+        if abs(oldFrame.height - newHeight) >= 1.0 || abs(oldFrame.width - targetWidth) >= 1.0 {
+            var newX: CGFloat
+            if preserveTopLeft {
+                newX = oldFrame.origin.x
+            } else if let screen = panel.screen ?? NSScreen.main {
+                if oldFrame.midX >= screen.visibleFrame.midX {
+                    newX = oldFrame.maxX - targetWidth
+                } else {
+                    newX = oldFrame.origin.x
+                }
+            } else {
+                newX = oldFrame.origin.x
+            }
+            var newY = oldFrame.maxY - newHeight
+
+            if let screen = panel.screen ?? NSScreen.main {
+                let vf = screen.visibleFrame
+                newX = min(max(newX, vf.minX), max(vf.minX, vf.maxX - targetWidth))
+                // Keep the top edge visible inside screen.visibleFrame even at 300%
+                if newY + newHeight > vf.maxY {
+                    newY = vf.maxY - newHeight
+                } else if newHeight <= vf.height {
+                    newY = max(newY, vf.minY)
+                }
+            }
+
+            let newFrame = NSRect(x: newX, y: newY, width: targetWidth, height: newHeight)
             panel.setFrame(newFrame, display: true, animate: animated)
             viewModel.saveWindowOrigin(newFrame.origin)
         }
@@ -3966,9 +4232,18 @@ if let langIndex = args.firstIndex(of: "--lang"), langIndex + 1 < args.count {
     }
 }
 
+var previewScale: Double = 1.0
+if let scaleIndex = args.firstIndex(of: "--scale"), scaleIndex + 1 < args.count {
+    if let parsed = Double(args[scaleIndex + 1]), parsed.isFinite {
+        previewScale = min(RAMMonitorViewModel.uiScaleRange.upperBound, max(RAMMonitorViewModel.uiScaleRange.lowerBound, parsed))
+    } else {
+        fputs("Warning: invalid --scale value '\(args[scaleIndex + 1])', defaulting to 1.0\n", stderr)
+    }
+}
+
 if let flagIndex = args.firstIndex(of: "--render-preview") {
     guard flagIndex + 1 < args.count else {
-        fputs("Usage: RAMWidget [--lang en|zh|ja|ko] --render-preview <output.png>\n", stderr)
+        fputs("Usage: RAMWidget [--lang en|zh|ja|ko] [--scale 1.0..3.0] --render-preview <output.png>\n", stderr)
         exit(2)
     }
     let outputPath = args[flagIndex + 1]
@@ -3978,14 +4253,14 @@ if let flagIndex = args.firstIndex(of: "--render-preview") {
     }
     _ = NSApplication.shared
     let ok = MainActor.assumeIsolated {
-        PreviewRenderer.render(to: outputPath, cpuExpanded: false, language: previewLanguage)
+        PreviewRenderer.render(to: outputPath, cpuExpanded: false, language: previewLanguage, scale: previewScale)
     }
     exit(ok ? 0 : 1)
 }
 
 if let flagIndex = args.firstIndex(of: "--render-preview-expanded") {
     guard flagIndex + 1 < args.count else {
-        fputs("Usage: RAMWidget [--lang en|zh|ja|ko] --render-preview-expanded <output.png>\n", stderr)
+        fputs("Usage: RAMWidget [--lang en|zh|ja|ko] [--scale 1.0..3.0] --render-preview-expanded <output.png>\n", stderr)
         exit(2)
     }
     let outputPath = args[flagIndex + 1]
@@ -3995,7 +4270,7 @@ if let flagIndex = args.firstIndex(of: "--render-preview-expanded") {
     }
     _ = NSApplication.shared
     let ok = MainActor.assumeIsolated {
-        PreviewRenderer.render(to: outputPath, cpuExpanded: true, language: previewLanguage)
+        PreviewRenderer.render(to: outputPath, cpuExpanded: true, language: previewLanguage, scale: previewScale)
     }
     exit(ok ? 0 : 1)
 }

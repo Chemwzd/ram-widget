@@ -2,7 +2,7 @@
 
 [![macOS](https://img.shields.io/badge/macOS-14%2B-000000?logo=apple&logoColor=white)](https://www.apple.com/macos/)
 [![Swift](https://img.shields.io/badge/Swift-5-F05138?logo=swift&logoColor=white)](https://www.swift.org/)
-[![Version](https://img.shields.io/badge/version-1.3.0-brightgreen.svg)](https://github.com/Chemwzd/ram-widget)
+[![Version](https://img.shields.io/badge/version-1.4.0-brightgreen.svg)](https://github.com/Chemwzd/ram-widget)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 Lightweight native macOS Liquid Glass desktop widget for live **CPU & GPU utilization** (with expandable per-core details), **core temperatures**, **Activity Monitor–accurate RAM breakdown**, and **per-app memory ranking** — built with Swift, SwiftUI, and AppKit, with zero external dependencies and zero disk scanning.
@@ -29,6 +29,7 @@ Lightweight native macOS Liquid Glass desktop widget for live **CPU & GPU utiliz
   - Uses native **`NSGlassEffectView`** (`.clear`) on macOS 26+ and a rounded **`maskImage`-clipped `NSVisualEffectView`** on macOS 14–15, adapting cleanly to both Light and Dark Mode.
   - Zero faint rectangular backing shadow (`hasShadow = false`) — clean floating rounded glass card over any wallpaper.
   - Smooth monotonic transparency from **`0%` (opaque) to `100%` (fully transparent)** (default `65%`) via 5 menu presets or the inline live slider (`◐` button).
+- **Proportional UI & font scaling (`100%–300%`)**: Scale the entire widget layout, fonts, icons, corner radii, and spacing proportionally from **100% (default)** up to **300%** using 6 menu presets (`100%`, `125%`, `150%`, `200%`, `250%`, `300%`) or the inline live slider (`Aa` button in the top bar).
 - **Multi-language UI**: Switch instantly between **English (default)**, **简体中文**, **日本語**, and **한국어** from the `Language` submenu.
 - **One-click in-app update**: Click the `↻` button in the top bar (or menu → *Update to latest*) to check the latest `main` commit on GitHub, download the source tarball on demand, build & ad-hoc sign in a temporary directory, atomically swap the app bundle with rollback protection, and restart cleanly.
 - **Smooth drag & lightweight footprint**: Drag anywhere on the card (automatically yielding to the opacity slider when adjusting), stays on the desktop layer across all Spaces with no Dock icon (`LSUIElement`), zero disk scanning, and zero background network access.
@@ -55,7 +56,7 @@ make uninstall
 
 ## Controls & Customization
 
-Right-click anywhere on the widget card or click the top-right `⋯` button (click `◐` for quick transparency slider):
+Right-click anywhere on the widget card or click the top-right `⋯` button (click `Aa` for quick scale slider, `◐` for quick transparency slider):
 
 | Option | Values | Default |
 | --- | --- | --- |
@@ -64,6 +65,7 @@ Right-click anywhere on the widget card or click the top-right `⋯` button (cli
 | Temperature sensors | Show / Hide | Shown |
 | Disk space | Show / Hide | Shown |
 | Glass transparency | Presets (`0%`, `30%`, `65%`, `85%`, `100%`) & live slider (`0%` opaque → `100%` transparent) | `65%` |
+| Scale | Presets (`100%`, `125%`, `150%`, `200%`, `250%`, `300%`) & live slider (`100%–300%`) | `100%` |
 | Grouping mode | Group by app / Per process | Group by app |
 | Top items | 5 / 8 / 12 | 8 |
 | Refresh interval | 2s / 3s / 5s / 10s | 3s |
